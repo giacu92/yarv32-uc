@@ -31,10 +31,18 @@ volatile ee_s32 seed3_volatile = 0x8;
 volatile ee_s32 seed4_volatile = ITERATIONS;
 volatile ee_s32 seed5_volatile = 0;
 
-/* mcycle is the only cycle counter here (no mcycleh), so the timed region
- * must stay under 2^32 cycles. csr_regfile returns the value as of the
- * previous cycle -- a constant one-cycle offset that cancels in the
- * stop-minus-start difference. */
+/* One tick = 2^TICK_SHIFT core cycles. TICK_SHIFT 0 (default) reads mcycle
+ * alone: exact, but the timed region must stay under 2^32 cycles (~86 s at
+ * 50 MHz, ~10k CoreMark iterations). A longer run (TICK_SHIFT > 0) reads the
+ * 64-bit mcycleh:mcycle pair (implemented since M1b) and shifts it down with
+ * 32-bit arithmetic only -- a long long here would pull __udivdi3 and
+ * libgcc is not linked. csr_regfile returns each counter as of the previous
+ * cycle, a constant offset that cancels in stop - start; the hi/lo/hi read
+ * retries across a carry into mcycleh. */
+#ifndef TICK_SHIFT
+#define TICK_SHIFT 0
+#endif
+#define TICK_HZ ((ee_u32)CLK_HZ >> TICK_SHIFT)
 static inline ee_u32 rdcycle(void)
 {
 #if COSIM
@@ -46,10 +54,18 @@ static inline ee_u32 rdcycle(void)
      * architectural equivalence, not speed. Build without COSIM=1 for a
      * timed run. */
     return 0;
-#else
+#elif TICK_SHIFT == 0
     ee_u32 v;
     __asm__ volatile("csrr %0, mcycle" : "=r"(v));
     return v;
+#else
+    ee_u32 hi, lo, hi2;
+    do {
+        __asm__ volatile("csrr %0, mcycleh" : "=r"(hi));
+        __asm__ volatile("csrr %0, mcycle" : "=r"(lo));
+        __asm__ volatile("csrr %0, mcycleh" : "=r"(hi2));
+    } while (hi != hi2);
+    return (hi << (32 - TICK_SHIFT)) | (lo >> TICK_SHIFT);
 #endif
 }
 
@@ -162,7 +178,7 @@ CORE_TICKS get_time(void) { return stop_ticks - start_ticks; }
 /* HAS_FLOAT=0, so secs_ret is an integer: whole seconds at the core clock.
  * A short simulation run reports 0 here; the cycle count is the number to
  * read. CLK_HZ is set by the Makefile and must track the build's clock. */
-secs_ret time_in_secs(CORE_TICKS ticks) { return (secs_ret)(ticks / CLK_HZ); }
+secs_ret time_in_secs(CORE_TICKS ticks) { return (secs_ret)(ticks / TICK_HZ); }
 
 /* Two decimals, computed by dividing before scaling so nothing overflows
  * 32 bits: ticks can reach 2^32-1 and multiplying that by 100 would not
@@ -178,17 +194,24 @@ void report_port_summary(void)
     ee_u32     iters = (ee_u32)ITERATIONS;
 
     printf("\n");
-    printf("  Ticks (core cycles) : %u\n", (unsigned)ticks);
+    if (TICK_SHIFT)
+        printf("  Ticks (%u cycles)   : %u\n", 1u << TICK_SHIFT, (unsigned)ticks);
+    else
+        printf("  Ticks (core cycles) : %u\n", (unsigned)ticks);
 
     if (ticks == 0 || iters == 0) return;
 
-    ee_u32 per_iter = ticks / iters;
+    /* Cycles per iteration = (ticks << TICK_SHIFT) / iters, without the
+     * 64-bit shift: quotient and remainder scaled separately (r < iters, so
+     * r << TICK_SHIFT fits for any sane iteration count). */
+    ee_u32 per_iter = ((ticks / iters) << TICK_SHIFT) +
+                      (((ticks % iters) << TICK_SHIFT) / iters);
 
     printf("  Cycles / iteration  : %u\n", (unsigned)per_iter);
 
     printf("  Total time (secs)   : ");
-    print_x100((ee_u32)ticks / (ee_u32)CLK_HZ,
-               ((ee_u32)ticks % (ee_u32)CLK_HZ) / ((ee_u32)CLK_HZ / 100u));
+    print_x100((ee_u32)ticks / TICK_HZ,
+               ((ee_u32)ticks % TICK_HZ) / (TICK_HZ / 100u));
     printf("\n");
 
     if (per_iter) {
@@ -210,7 +233,7 @@ void report_port_summary(void)
     /* CoreMark's run rules require at least 10 s of run time. Upstream
      * already prints its own ERROR line and counts an error when the run
      * is shorter; this says what to do about it. */
-    if ((ee_u32)ticks / (ee_u32)CLK_HZ < 10u)
+    if ((ee_u32)ticks / TICK_HZ < 10u)
         printf("  (short run: not a reportable score -- raise ITERATIONS)\n");
 }
 

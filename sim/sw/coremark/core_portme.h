@@ -10,9 +10,11 @@
  *                                reports raw cycles instead of a score.
  *   - HAS_STDIO  = 0           : ee_printf resolves to the local printf()
  *                                in ee_printf.c (UART, integer formats).
- *   - CORE_TICKS = mcycle      : 32 bits only, this core implements no
- *                                mcycleh, so a run must stay under 2^32
- *                                cycles (107 s at 40 MHz).
+ *   - CORE_TICKS = mcycle      : 32-bit ticks of 2^TICK_SHIFT cycles.
+ *                                TICK_SHIFT=0 (default) is mcycle alone,
+ *                                under 2^32 cycles (~86 s at 50 MHz);
+ *                                TICK_SHIFT>0 reads mcycleh:mcycle for
+ *                                longer runs (core_portme.c).
  */
 
 #include <stddef.h>

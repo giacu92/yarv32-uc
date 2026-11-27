@@ -69,6 +69,10 @@ CLK_HZ     ?= 50000000
 # counter (see core_portme.c), because a counter value is the one register
 # write that can never match an instruction-based golden model.
 COSIM ?= 0
+# TICK_SHIFT: one tick = 2^TICK_SHIFT cycles, read from mcycleh:mcycle.
+# 0 (default) = mcycle alone, exact, runs under 2^32 cycles. Use 4 for runs
+# of up to 2^36 cycles (e.g. ITERATIONS=20000 on the Linux SoC).
+TICK_SHIFT ?= 0
 
 # Cycles per iteration, measured on this core. Used only by the banner to
 # say how long the run will take before it starts; nothing measured
@@ -80,7 +84,7 @@ EXTRA_CFLAGS := -I. -Ieembc $(PERF_CFLAGS) \
                 -DCYCLES_PER_ITER=$(CYCLES_PER_ITER) \
                 -DTOTAL_DATA_SIZE=$(TOTAL_DATA_SIZE) \
                 -DCLK_HZ=$(CLK_HZ) -DHAS_PRINTF=1 \
-                -DCOSIM=$(COSIM) \
+                -DCOSIM=$(COSIM) -DTICK_SHIFT=$(TICK_SHIFT) \
                 -DCOMPILER_FLAGS='"$(OPT) -march=$(ARCH) -mabi=ilp32 $(PERF_CFLAGS)"'
 
 # Board builds pad the I-mem image to the full declared depth, because

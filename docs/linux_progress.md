@@ -980,3 +980,22 @@ Deleted: `soc-probe`, `soc-probe-fix`, `soc-probe-p0000/p0010/p0100`,
 copied into `impl/runs/<name>/` (gitignored); the MCU ones are in
 `impl/runs/mcu-run8-frozen/`. A future MCU run therefore starts from a
 fresh directory (`impl/remote_pnr.sh`).
+
+### soc-r4 PnR (owner-run, 2026-11-27): 50 MHz closed, +0.311 ns
+`f7674ba` (SD loader in ROM, TF pins, `FE_HEAD_REG = 0`), top `top_soc`
+confirmed in the synthesis log. Reports in `impl/runs/soc-r4/`.
+- **Worst setup +0.311 ns** (soc-r2: +0.015), hold +0.212, 0 failing
+  endpoints. Logic 11 710 / 20 736 (57%), FF 4 209 (27%), BSRAM 15/46,
+  DSP 2/24.
+- **The limiter moved.** 24 of the 25 worst paths now start at
+  `u_csr_regfile/regs[8]` (bit 11) and run through `d_mcause` ->
+  `wfi_halt_d` -> `trap/we_mstatus` -> `trap/vec_target` (carry chain) into
+  fetch `pc_q` / `req_pc_q` and one cache `slot_lookup_q`: the trap-entry
+  target (vectored mtvec + 4*cause) launching the next fetch. The fetch
+  `head_q -> decode -> de_q.rs2_data` path is now at +0.972, sixth.
+  So `FE_HEAD_REG` (D48) no longer attacks the worst path; its A/B still
+  says whether the head-select group moves, but it cannot move the
+  worst slack. The next lever for the worst slack is the trap target:
+  register `vec_target` (trap entry is rare, a cycle there costs ~nothing)
+  or compute it from flopped mtvec/cause.
+- +0.311 is one run, still below the §6.3 +0.7 ns GO line (CONDITIONAL).

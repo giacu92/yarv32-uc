@@ -970,3 +970,13 @@ the files it names, regenerated `impl/soc_rtl/`, `bootrom.hex`, `run.tcl`
 for the Gowin host carries one `.gprj` and only the files it names**, which
 is what `remote_pnr_soc.sh`'s WORKTREE path does. A whole-tree archive is never
 shipped.
+
+### Host cleanup (2026-11-27, owner request)
+`~/gowin_proj` on 192.168.10.36 now holds only `soc-r3` and `soc-r4`.
+Deleted: `soc-probe`, `soc-probe-fix`, `soc-probe-p0000/p0010/p0100`,
+`soc-r4-broken`, and, on the owner's explicit choice, the MCU directory
+`rv32imac_Zicsr_Zifencei` (the frozen run 8 location), `yarv32` and
+`yarv32-native-caches`. Before deleting, the timing/resource reports were
+copied into `impl/runs/<name>/` (gitignored); the MCU ones are in
+`impl/runs/mcu-run8-frozen/`. A future MCU run therefore starts from a
+fresh directory (`impl/remote_pnr.sh`).

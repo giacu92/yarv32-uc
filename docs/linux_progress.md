@@ -957,3 +957,16 @@ invented numbers go into the constraints.
 | D46 | SoC sim clocks the SDRAM model at the board's 180 degrees by default; `+SDRAM_CLK0` for in-phase; `make regress` runs both | The sim must model the board by default (D43/D44 lesson); the in-phase run keeps the controller phase-independent |
 | D47 | No `set_input_delay`/`set_output_delay` on the SDRAM ports until the die's AC table is known | Constraints from invented numbers would report a margin nobody measured; the window and the method are written in the .sdc |
 | D48 | `FE_HEAD_REG` added default 0, behaviour-identical, for a one-variable PnR A/B | Attacks the head_q fanout that starts every worst path; soc-r4 stays a pure SD-boot change |
+
+### soc-r4 shipped wrong, then re-shipped (2026-11-27)
+The first `soc-r4` was a full `git archive` of the commit, so it carried
+BOTH projects. The IDE opened `rv32imac_Zicsr_Zifencei.gprj`: top
+`top_module` (the MCU), `Global_Freq` 55, MCU hex files missing, so most
+of the design was swept (`NL0002`). That bitstream is not the SoC. The
+directory was moved to `~/gowin_proj/soc-r4-broken`, and `soc-r4` was
+re-shipped with soc-r3's exact layout: `linux_soc.gprj`, its process config,
+the files it names, regenerated `impl/soc_rtl/`, `bootrom.hex`, `run.tcl`
+(file list diffed against soc-r3: identical). Rule (D49): **a snapshot
+for the Gowin host carries one `.gprj` and only the files it names**, which
+is what `remote_pnr_soc.sh`'s WORKTREE path does. A whole-tree archive is never
+shipped.

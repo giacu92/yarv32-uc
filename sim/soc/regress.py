@@ -17,8 +17,9 @@ import os, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SIM = os.path.dirname(HERE)
-# SOC_PLUSARGS: extra plusargs for EVERY run, e.g. SOC_PLUSARGS=+SDRAM_CLK180
-# to run the whole set with the board's 180-degree SDRAM clock.
+# SOC_PLUSARGS: extra plusargs for EVERY run, e.g. SOC_PLUSARGS=+SDRAM_CLK0
+# to run the whole set with the in-phase SDRAM model (the default is the
+# board's 180-degree device clock, D46; `make regress` runs both).
 GLOBAL = os.environ.get('SOC_PLUSARGS', '').split()
 BIN = os.environ.get('SOC_BIN', os.path.join(HERE, 'obj_soc', 'Vsim_top'))
 SKIP = {'ifault': 'fault boundary is 16 MiB on the SoC, the test expects 16 KiB'}

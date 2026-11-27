@@ -107,6 +107,14 @@ package rv32_pkg;
     // 50 MHz at +0.093 ns and ran CoreMark on silicon. See execute_stage.sv.
     localparam int unsigned LSU_LIVE_LOAD = 1;
 
+    // Fetch buffer-head select shape (fetch_stage.sv, 2026-11-27). 1 =
+    // head+1 registered and the head/head+1 indices replicated per read
+    // group, aimed at the head_q fanout that starts every worst setup path
+    // of MCU run 8 and soc-r2. Behaviour-identical (asserted in sim, cycle
+    // counts unchanged). 0 until a PnR run measures it: one variable per
+    // run, and soc-r4 isolates the SD boot change.
+    localparam int unsigned FE_HEAD_REG = 0;
+
     // Zilx (custom indexed loads under the standard AMO major opcode). 1 on
     // `main`, where firmware may use it; 0 on the Linux branch (`linux-soc`),
     // where no toolchain emits it and the opcode belongs to the A extension.

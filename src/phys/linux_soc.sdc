@@ -25,6 +25,20 @@ create_generated_clock -name clk_core -source [get_ports {clk_i}] -master_clock 
 # rejected there (TA2003 / TA1052) because the net drives only the
 # O_sdram_clk pin. No fabric logic runs on it; the SDRAM's setup/hold against
 # it is an off-die SIP property tuned with PSDA_SEL.
+#
+# SDRAM data/command pins: NO set_input_delay / set_output_delay yet (D47).
+# Read data is captured on the FALLING edge of clk_core (controller, D43),
+# i.e. at a rising edge of the 180-degree device clock, one device cycle
+# after the edge that launched it -- so the window to check is
+#   setup: 20 ns - tAC(max) - pad/route  >= tSU(FF)
+#   hold : tOH(min) + pad/route          >= tH(FF)
+# relative to clk_core's fall. Writing that down needs tAC/tOH of the die
+# Gowin packages with the GW2AR-18 QN88, and no document in either repo
+# (nor DS226/UG206 as searched 2026-11-27) gives them. Typical 166 MHz SDR
+# parts are tAC 5.4 ns (CL3), tOH 2.5-3 ns: ~14 ns setup slack, so the open
+# risk is the hold side, which the board probe (sim/sw/sdram_probe) checks
+# empirically. Add the constraints once the die's AC table is known, with
+# -clock_fall against clk_core, and confirm gw_sh accepts -clock_fall first.
 
 # Async reset (board button S1, active high); synchronized in top_soc.
 set_false_path -from [get_ports {rst_i}]

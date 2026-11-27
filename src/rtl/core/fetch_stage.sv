@@ -194,7 +194,21 @@ module fetch_stage #(
     // there, and pc_q / pc_next_block are flops. Dropping branch_addr_i from
     // that mux removes the whole leg and leaves the predicted redirect -- the
     // common case at 88-99% accuracy -- still launching in-cycle.
-    parameter int EXEC_REDIR_INCYCLE = 1
+    parameter int EXEC_REDIR_INCYCLE = 1,
+    // Buffer-head read select shape (timing knob, behaviour-identical).
+    //   0 = one 3-bit head_q drives every read mux, and head+1 is an adder
+    //       on it -- the shape of the frozen MCU run 8 and of soc-r1..r3.
+    //   1 = head+1 is its own register (head_next_q, loaded with head_d + 1),
+    //       and the head and head+1 indices are each replicated per read
+    //       group, so no single flop fans out to ~300 loads.
+    // Why: every one of the 25 worst setup paths of MCU run 8 and of soc-r2
+    // STARTS at head_q[0] (fanout 154) or head_q[2] (fanout 306), through
+    // head_next (fanout 300) into the buffer read mux and the decoder.
+    // Routing was 54-63% of each of those paths. The copies are marked
+    // syn_preserve so synthesis does not merge them back. Equivalence with
+    // the 0 form is asserted every cycle under VERILATOR.
+    // Default comes from rv32_pkg so a standalone instance cannot diverge.
+    parameter int FE_HEAD_REG = rv32_pkg::FE_HEAD_REG
 ) (
     input wire clk_i,
     input wire rstn_i,
@@ -606,25 +620,85 @@ module fetch_stage #(
     // F/D outputs (buffer head). fe_valid is a held level (head stays until
     // decode consumes it via !stall_i, or a redirect kills the buffer).
     // -----------------------------------------------------------------
-    assign fe_instr_o   = buf_instr_q[head_q];
-    assign fe_pc_o      = buf_pc_q[head_q];
-    assign fe_valid_o   = (count_q != 4'd0);
-    assign fe_fault_o   = buf_fault_q[head_q];
-    assign fe_pred_lo_o = buf_pred_lo_q[head_q];
-    assign fe_pred_hi_o = buf_pred_hi_q[head_q];
-    assign fe_ghr_o     = buf_ghr_q[head_q];
-
-    // Buffer head+1 read port (same-cycle target-span stitch). head_next is a
-    // 3-bit wrap, always a valid 0..7 index even when count<2; decode gates on
-    // fe_next_valid_o. A redirect zeros count -> both fe_valid_o and
-    // fe_next_valid_o drop, so no extra kill logic.
+    // Read indices. With FE_HEAD_REG=0 every array reads at head_q and
+    // head_q + 1. With FE_HEAD_REG=1 the same values come from replicated
+    // registers: _w for the instruction word (decoder input), _p for the PC,
+    // _m for the 1-bit metadata (fault, prediction bits, GHR). head+1 is a
+    // register loaded with head_d + 1, so no adder sits behind head_q.
+    // head_next is a 3-bit wrap, always a valid 0..7 index even when
+    // count<2; decode gates on fe_next_valid_o. A redirect zeros count ->
+    // both fe_valid_o and fe_next_valid_o drop, so no extra kill logic.
     wire [2:0] head_next = head_q + 3'd1;
-    assign fe_next_instr_o   = buf_instr_q[head_next];
-    assign fe_next_pc_o      = buf_pc_q[head_next];
-    assign fe_next_fault_o   = buf_fault_q[head_next];
+    logic [2:0] hd_w, hd_p, hd_m, hn_w, hn_p, hn_m;
+
+    if (FE_HEAD_REG != 0) begin : g_head_reg
+        (* syn_preserve = 1 *) logic [2:0] head_w_q, head_p_q, head_m_q;
+        (* syn_preserve = 1 *) logic [2:0] hnext_w_q, hnext_p_q, hnext_m_q;
+        wire [2:0] head_next_d = head_d + 3'd1;
+        always_ff @(posedge clk_i) begin
+            if (!rstn_i) begin
+                head_w_q  <= 3'd0;
+                head_p_q  <= 3'd0;
+                head_m_q  <= 3'd0;
+                hnext_w_q <= 3'd1;
+                hnext_p_q <= 3'd1;
+                hnext_m_q <= 3'd1;
+            end else begin
+                head_w_q  <= head_d;
+                head_p_q  <= head_d;
+                head_m_q  <= head_d;
+                hnext_w_q <= head_next_d;
+                hnext_p_q <= head_next_d;
+                hnext_m_q <= head_next_d;
+            end
+        end
+        assign hd_w = head_w_q;
+        assign hd_p = head_p_q;
+        assign hd_m = head_m_q;
+        assign hn_w = hnext_w_q;
+        assign hn_p = hnext_p_q;
+        assign hn_m = hnext_m_q;
+`ifdef VERILATOR
+        always_ff @(posedge clk_i) begin
+            if (rstn_i) begin
+                assert (head_w_q == head_q && head_p_q == head_q && head_m_q == head_q &&
+                        hnext_w_q == head_next && hnext_p_q == head_next && hnext_m_q == head_next)
+                else
+                    $fatal(
+                        1,
+                        "fetch: FE_HEAD_REG copies diverged (head_q=%0d w/p/m=%0d/%0d/%0d)",
+                        head_q,
+                        head_w_q,
+                        head_p_q,
+                        head_m_q
+                    );
+            end
+        end
+`endif
+    end else begin : g_head_comb
+        assign hd_w = head_q;
+        assign hd_p = head_q;
+        assign hd_m = head_q;
+        assign hn_w = head_next;
+        assign hn_p = head_next;
+        assign hn_m = head_next;
+    end
+
+    assign fe_instr_o        = buf_instr_q[hd_w];
+    assign fe_pc_o           = buf_pc_q[hd_p];
+    assign fe_valid_o        = (count_q != 4'd0);
+    assign fe_fault_o        = buf_fault_q[hd_m];
+    assign fe_pred_lo_o      = buf_pred_lo_q[hd_m];
+    assign fe_pred_hi_o      = buf_pred_hi_q[hd_m];
+    assign fe_ghr_o          = buf_ghr_q[hd_m];
+
+    // Buffer head+1 read port (same-cycle target-span stitch).
+    assign fe_next_instr_o   = buf_instr_q[hn_w];
+    assign fe_next_pc_o      = buf_pc_q[hn_p];
+    assign fe_next_fault_o   = buf_fault_q[hn_m];
     assign fe_next_valid_o   = (count_q >= 4'd2);
-    assign fe_next_pred_hi_o = buf_pred_hi_q[head_next];
-    assign fe_next_ghr_o     = buf_ghr_q[head_next];
+    assign fe_next_pred_hi_o = buf_pred_hi_q[hn_m];
+    assign fe_next_ghr_o     = buf_ghr_q[hn_m];
 
 `ifdef VERILATOR
     // The split assumes the I-mem aligns the read address down to 8 bytes

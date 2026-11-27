@@ -910,3 +910,50 @@ This is the first Linux shell on the yarv32 silicon. Not yet recorded:
 power-on/`K`-to-prompt time and the 5-consecutive-boot reliability run
 (§6.3), and the SD-card boot (`soc-r4`, M9b), which would cut the load from
 159 s to ~2.6 s.
+
+## Session 4 (2026-11-27, late): resume prompt #03
+
+Item 1 of the prompt (Linux on the board, `soc-r3`) was already reported
+done above. The Gowin host refused key-based ssh from this machine
+(`Permission denied (publickey,password)`), so nothing was shipped: soc-r4
+and the seed runs wait for the owner (or for a password, used only through
+a temporary SSH_ASKPASS helper).
+
+### SDRAM clock phase in sim: board phase is the default (D46)
+`sim/soc/sim_soc.sv` now clocks the SDRAM model on the inverted clock unless
+`+SDRAM_CLK0` is given (`+SDRAM_CLK180` is accepted and is a no-op). Every
+SoC sim tool (`regress.py`, `compliance.py`, `linux.py`, `make linux-sd`)
+therefore runs the board's phase by default. `make -C sim/soc regress` runs
+the set twice: board phase, then `SOC_PLUSARGS=+SDRAM_CLK0`, so the
+controller's negedge capture stays checked in both.
+
+### Fetch head select: `FE_HEAD_REG` knob (item 3, NOT PnR'd)
+Every worst setup path of MCU run 8, soc-r1 and soc-r2 starts at a fetch
+`head_q` bit (fanout 154/306) or at `head_next = head_q + 1` (fanout 300),
+with routing at 54-63% of the path. `fetch_stage.sv` gained
+`FE_HEAD_REG` (`rv32_pkg`, default **0**): at 1, head+1 is a register loaded
+with `head_d + 1`, and the head and head+1 indices are replicated three ways
+(instruction word / PC / 1-bit metadata), each copy `syn_preserve`, so no
+flop drives more than about a third of the old load and no adder sits behind
+`head_q`. Behaviour-identical: BSRAM `make regress` 20/20 with **identical
+cycle counts on every test** at 0 and 1, and an equivalence `$fatal` checks
+every copy against `head_q` / `head_q + 1` each cycle under VERILATOR
+(mutant: one copy loaded with `head_d` instead of `head_d + 1` -- every test
+dies). Default stays 0 so soc-r4 measures only the SD boot change; the
+A/B is one PnR run with the knob at 1 (soc-r5). Whether GowinSynthesis keeps
+the copies (`syn_preserve`) must be read off the netlist / fanout in the
+report, not assumed.
+
+### SDRAM I/O constraints: deferred (D47)
+The capture window to constrain is written down in `src/phys/linux_soc.sdc`
+(setup 20 ns - tAC - route, hold tOH + route, against clk_core's fall). The
+die's tAC/tOH are not in either repo nor found in DS226/UG206; typical 166 MHz
+SDR figures (tAC 5.4 ns at CL3, tOH 2.5-3 ns) leave ~14 ns of setup, so the
+hold side is the open risk, covered empirically by the board probe. No
+invented numbers go into the constraints.
+
+| # | Decision | Reasoning |
+|---|---|---|
+| D46 | SoC sim clocks the SDRAM model at the board's 180 degrees by default; `+SDRAM_CLK0` for in-phase; `make regress` runs both | The sim must model the board by default (D43/D44 lesson); the in-phase run keeps the controller phase-independent |
+| D47 | No `set_input_delay`/`set_output_delay` on the SDRAM ports until the die's AC table is known | Constraints from invented numbers would report a margin nobody measured; the window and the method are written in the .sdc |
+| D48 | `FE_HEAD_REG` added default 0, behaviour-identical, for a one-variable PnR A/B | Attacks the head_q fanout that starts every worst path; soc-r4 stays a pure SD-boot change |

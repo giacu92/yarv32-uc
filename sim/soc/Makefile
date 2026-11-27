@@ -69,8 +69,11 @@ clean:
 
 .PHONY: build clean
 
+# Board SDRAM clock phase (180 deg, the sim default since D46), then the
+# in-phase model: the controller's negedge capture must work in both.
 regress: $(TOP)
 	python3 regress.py
+	SOC_PLUSARGS="$(SOC_PLUSARGS) +SDRAM_CLK0" python3 regress.py
 .PHONY: regress
 compliance: $(TOP)
 	python3 compliance.py

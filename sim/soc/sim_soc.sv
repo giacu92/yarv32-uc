@@ -247,14 +247,18 @@ module sim_top #(
         .dbg_hb_o     ()
     );
 
-    // +SDRAM_CLK180: clock the SDRAM model on the INVERTED clock, which is
-    // what the board does (top_soc.sv: CLKOUTP, PSDA_SEL "1000" = 180 deg).
-    // The device then samples commands and drives read data half a cycle
-    // earlier than in the default in-phase sim. The default sim cannot see
-    // a read-capture problem that depends on that phase; this switch can
-    // (2026-11-27: the board read every word one burst slot late).
+    // SDRAM device clock phase. DEFAULT = the board's: the model runs on the
+    // INVERTED clock, as top_soc.sv clocks the chip (CLKOUTP, PSDA_SEL
+    // "1000" = 180 deg), so the device samples commands and drives read data
+    // half a cycle earlier than the controller's posedge. An in-phase sim
+    // cannot see a read-capture problem that depends on that phase
+    // (2026-11-27: the board read every word one burst slot late while every
+    // in-phase sim test passed). +SDRAM_CLK0 selects the old in-phase model;
+    // the controller's negedge capture (D43) works in both, and the SoC
+    // regress runs that phase too. +SDRAM_CLK180 is accepted and is a no-op
+    // (D46).
     logic sdram_clk180;
-    initial sdram_clk180 = $test$plusargs("SDRAM_CLK180");
+    initial sdram_clk180 = !$test$plusargs("SDRAM_CLK0");
     wire sd_clk_dev = sdram_clk180 ? ~sd_clk : sd_clk;
 
     sdram_model u_sdram (

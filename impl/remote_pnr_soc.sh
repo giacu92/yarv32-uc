@@ -93,8 +93,14 @@ if [ "$REF" = WORKTREE ]; then
     impl/soc_rtl.sh INDEX "$STAGE/impl/soc_rtl" >/dev/null
 else
     SHA=$(git rev-parse --verify "$REF^{commit}")
-    git archive "$SHA" | tar -x -C "$STAGE"
-    [ -f "$STAGE/$PROJ.gprj" ] || { echo "$PROJ.gprj not in $REF" >&2; exit 2; }
+    git cat-file -e "$SHA:$PROJ.gprj" 2>/dev/null || { echo "$PROJ.gprj not in $REF" >&2; exit 2; }
+    # Only the project file and what it names (D49): a whole-tree archive
+    # also carries rv32imac_Zicsr_Zifencei.gprj, and an IDE opening the
+    # directory then builds the MCU top instead of top_soc (soc-r4, first try).
+    mapfile -t FILES < <(git show "$SHA:$PROJ.gprj" | grep -oE 'path="[^"]*"' |
+        sed 's/path="//;s/"$//' | grep -v '^impl/soc_rtl/')
+    git archive "$SHA" "$PROJ.gprj" "impl/${PROJ}_process_config.json" "${FILES[@]}" |
+        tar -x -C "$STAGE"
     impl/soc_rtl.sh "$SHA" "$STAGE/impl/soc_rtl" >/dev/null
 fi
 mkdir -p "$STAGE/$(dirname "$BOOTROM")"

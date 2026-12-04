@@ -17,6 +17,16 @@ core, from the board's own 8 MiB SDRAM — first seen on silicon on 2026-11-27.
 ...
 Run /bin/sh as init process
 / #
+/ # cat /proc/cpuinfo
+processor       : 0
+hart            : 0
+isa             : rv32imac_zicntr_zicsr_zifencei_zaamo_zalrsc_zca
+mmu             : none
+mvendorid       : 0x0
+marchid         : 0x0
+mimpid          : 0x0
+hart isa        : rv32imac_zicntr_zicsr_zifencei_zaamo_zalrsc_zca
+
 ```
 
 What it took, on branch `linux-soc` (the MCU build below is unchanged on

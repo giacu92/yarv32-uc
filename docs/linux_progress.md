@@ -1191,3 +1191,19 @@ phases (S off); SoC compliance S on 80+3 xfail; T4 PASS, `T4-OK` at
 39 538 811 cycles (39 538 791 before: +20, one cycle per trap redirect).
 
 Next: PnR soc-r7s with S on, then T4 on the board, then T5.
+
+### soc-r7s PnR (2026-12-04): +0.357 ns with S ON -- 50 MHz closed
+Tree 4cddb6f with `rv32_pkg::S_MODE_EN = 1` set only for the ship (the
+committed default stays 0). Worst setup **+0.357 ns**, worst hold
++0.313 ns (SPI/UART RX flops). soc-r6s was -3.23 ns on the same S-on
+core; TRAP_REDIR_INCYCLE is the only change between them.
+Endpoint list (25 worst setup) has two groups, close together:
+- `u_plic/prio_q -> rmux -> csr_rdata -> u_trap tvec -> de_q.valid ->
+  sync_cause -> u_trap n307 -> tvec -> u_csr_regfile regs[6]` (+0.357,
+  +0.510, +0.639): the interrupt pick now ends at the CSR trap write
+  (xepc/xcause/xtval), not at the I-side address. The register-the-PLIC-
+  lines lever from soc-r6s is still there if this becomes the limiter.
+- `fetch head_q[2] -> decode cone` (+0.539 ... +0.658): the MCU's frozen
+  limiter, as in soc-r5a/r6.
+The fetch -> imem address -> cache slot lookup leg is gone from the list.
+Next: T4 on the board with this bitstream.

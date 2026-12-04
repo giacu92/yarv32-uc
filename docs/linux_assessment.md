@@ -1,7 +1,9 @@
 # Linux on yarv32-uc — Phase 1 assessment
 
 Status: **Phase 1 (read-only) deliverable.** No RTL, constraint or build file
-was changed to produce it. Written 2026-11-21 against `main` at `b96a49b`.
+was changed to produce it. Written 2026-11-21 against `main` at `b96a49b`;
+§4.5 and §6.5 (Beresheet comparison, transition to Sv32 + OpenSBI) added
+2026-12-04 on `linux-soc`.
 
 Conventions used throughout:
 
@@ -193,7 +195,7 @@ probability that the item costs >2× its estimate or forces a redesign.
 | B2 | `medeleg`/`mideleg`; S-mode trap entry; SEI/STI/SSI with correct priority across levels; `mip.STIP` writable from M | `trap_unit.sv` (doubles), `csr_regfile.sv` | 2 | med | Interrupt eligibility depends on current privilege + `mstatus.SIE/MIE` |
 | B3 | Supervisor CSR set: `sstatus sie sip stvec sscratch sepc scause stval satp scounteren`, plus `mcounteren` | `csr_regfile.sv` (≈11 → ≈25 entries) | 1 | low | Read mux grows; it is registered already, so off the timing hot path |
 | B4 | Privilege checks: CSR privilege, `sret`/`sfence.vma`/`wfi` with TSR/TVM/TW, U-mode illegal on M-only instructions; ecall causes 8/9 | `decode_stage.sv`, `execute_stage.sv` | 1 | low | |
-| B5 | **Sv32 MMU**: ITLB + DTLB (fully associative, 8–16 entries each), hardware page-table walker sharing the D-cache port, superpages (4 MiB), permission checks (R/W/X/U, SUM, MXR), page-fault causes 12/13/15 | new `mmu.sv`/`ptw.sv`; `fetch_stage.sv`, LSU in `execute_stage.sv`, cache tag compare | 6–8 | **high** | See §4.2 for where it lands relative to timing. **VIPT is free at this cache shape**: 8 KiB 2-way = 4 KiB per way = page size, so set index + offset sit entirely in the untranslated 12 bits and the TLB lookup runs parallel to the tag read |
+| B5 | **Sv32 MMU**: ITLB + DTLB (fully associative, **size a PnR parameter, starting at 4 + 4**; was 8–16 each, withdrawn 2026-12-04, §4.5), hardware page-table walker sharing the D-cache port, superpages (4 MiB), permission checks (R/W/X/U, SUM, MXR), page-fault causes 12/13/15 | new `mmu.sv`/`ptw.sv`; `fetch_stage.sv`, LSU in `execute_stage.sv`, cache tag compare | 6–8 | **high** | See §4.2 for where it lands relative to timing. **VIPT is free at this cache shape**: 8 KiB 2-way = 4 KiB per way = page size, so set index + offset sit entirely in the untranslated 12 bits and the TLB lookup runs parallel to the tag read |
 | B6 | `sfence.vma` (flush TLBs; ASID optional — treat as global flush) | `decode_stage.sv`, MMU | 0.5 | low | |
 | B7 | A/D bits: **trap approach (Svade)** — raise page fault when A=0, or D=0 on a store; no hardware PTE update | MMU | 0.5 | low | Linux supports this; avoids a PTW write path |
 | B8 | PMP: none (CSRs trap or read 0). OpenSBI probes PMP count and copes with zero | — | 0 | low | Requires A3 so the probe sees a trap [X, verify OpenSBI version] |
@@ -301,6 +303,10 @@ cache project is explicitly **not** a coherence mechanism (its `CLAUDE.md`
 Caveat to check (in M13): RV32 Linux wants the kernel at a PMD-aligned physical
 address (4 MiB on Sv32); with OpenSBI at the base, whether the memory below
 the kernel is reclaimed depends on the kernel version.
+**Resolved by precedent (2026-12-04, §4.5):** Beresheet puts the kernel at
+the base (the only 4 MiB slot it fits in), the initramfs at +4 MiB, the DTB
+at +7 MiB - 64 KiB and OpenSBI at +7 MiB, and declares only 7 MiB in the
+DT memory node. §6.5 T4 adopts the same layout.
 
 ---
 
@@ -436,7 +442,8 @@ What the comparison says about this plan:
 1. **KianV's feasibility evidence for this board is nommu only.** It does
    not demonstrate Sv32 in the GW2AR-18's 46 BSRAM blocks and ~20k LUTs.
    Route B on this device remains unproven by anyone, as far as this
-   assessment found.
+   assessment found. **Superseded 2026-12-04**: Beresheet boots Sv32 Linux
+   through OpenSBI on this board (§4.5).
 2. **KianV saves area in exactly the places this plan spends it.** A
    multicycle core with no D-cache and an I-cache-only hierarchy is the
    minimum-area way to boot Linux. This plan keeps a pipelined core and adds
@@ -457,6 +464,81 @@ What the comparison says about this plan:
    later (for example a page-table-walker reference), the notice must travel
    with it, and the per-file license must be checked first. Only two
    directories' licenses were read.
+
+### 4.5 Comparison with Beresheet (added 2026-12-04)
+
+Sources: the Beresheet_core repository at `6f940cd` (2026-11-28): README,
+`doc/arch/core/06-virtual-memory.md`, `07-caches.md`, `10-limitations.md`,
+`02-pipeline.md` §2.7, and the parameter comment in `RTL/core/riscv_core.v`
+[X, read 2026-12-04]. Its figures (clock, logic share, TLB sizes) are the
+author's own and were not reproduced here.
+
+**This changes item 1 of §4.4.** Beresheet boots Linux 6.9 with Sv32, through
+OpenSBI `fw_dynamic`, to a BusyBox shell **on a Tang Nano 20K**, i.e. on this
+device and this 8 MiB SDRAM. Route B on the GW2AR-18 is no longer unproven.
+What is still unproven is Route B **at 50 MHz on a pipelined core with
+compressed instructions**. Beresheet reaches it at 24 MHz on a simpler core.
+
+| | yarv32-uc Linux SoC (soc-r4) | Beresheet |
+|---|---|---|
+| Linux | 6.18 LTS nommu, M-mode, no SBI | **6.9 Sv32, OpenSBI `fw_dynamic`**, Buildroot 2026.02, musl, BusyBox |
+| ISA | RV32IMAC, Zicsr, Zifencei, Zicntr | RV32IMA, Zicsr, Zifencei, Zicntr; **no C** |
+| Privilege | M + minimal U | M/S/U, `medeleg`/`mideleg`, MPRV/SUM/MXR, TSR/TVM/TW |
+| Pipeline | 3 stages, 64-bit fetch + 8-entry buffer, gshare + RAS, forwarding | 3 stages, BTB only (no direction predictor, no RAS), write-through register file bypass; **WFI is a no-op** |
+| Clock | **50 MHz**, +0.311 ns (one run) | **24 MHz**, constrained at 27 MHz for margin |
+| Logic | 11 710 / 20 736 LUT (57%) | "about 60% of the logic" (no table published) |
+| Caches | I + D 8 KiB each, 2-way, 32 B lines, write-back D, 64-bit CPU port | I + D 4 KiB each, 4-way, 64 B lines, write-back D, **2-cycle hit (IPC ≤ 0.5)**; tags in flip-flops |
+| TLB | — | **ITLB 4, DTLB 2**, fully associative, round-robin, 4 MiB megapages |
+| Where translation sits | — | ITLB on the fetch PC in stage 1; DTLB on the ALU address in stage 2. **The caches are physically indexed**: translation completes before the address leaves the core |
+| PTW | — | hardware, two levels, reads through the D-cache port. Priority: stage-3 access, then the data walker, then the instruction walker |
+| A/D bits | — | Svade-style: A = 0, or D = 0 on a store, page-faults; the hardware never writes a PTE |
+| `sfence.vma` | — | flushes both TLBs and both walkers; a `satp` write does the same; ASID operand and G bit ignored |
+| PMP | none | none; the CSRs are illegal, and OpenSBI runs anyway |
+| S timer | — | OpenSBI forwards the M timer as `mip.STIP` (no Sstc) |
+| Access faults | instruction access fault (1) | **none**: an unmapped access returns 0 and sets a sticky flag |
+| Boot | ROM loader (yload): SD raw sectors from 2048, UART fallback | BIOS in 32 KiB boot RAM: SDRAM test, FAT32, `BOOT.TXT` lists OpenSBI / Image / DTB / initramfs and their load addresses |
+| Reference model | Spike (own DT) | QEMU `virt` restricted to its extensions; CLINT/PLIC/UART at QEMU's addresses |
+| License | — | MIT for its own code; SD controller GPL-3.0, UART LGPL-2.1, SDRAM controller Apache-2.0 |
+
+What it says about this plan:
+
+1. **B6–B9 are sufficient as written.** Global `sfence.vma`, Svade A/D, no
+   PMP and an SBI timer through `mip.STIP` together run a mainline kernel
+   and OpenSBI. That is now a demonstrated result, not an argument from
+   the specification.
+2. **TLB size is a timing parameter, not a hit-rate parameter.** This is
+   the same lesson as this repo's PHT depth. Beresheet's DTLB compare ends
+   its longest path (load data → bypass → ALU → DTLB). Its author measured
+   about 3.5 ns per doubling, and settled on 2 entries at 24 MHz.
+   **B5's "8–16 entries each" is therefore withdrawn.** The TLB size
+   becomes a parameter, starting at ITLB 4 / DTLB 4, and is chosen by PnR
+   (§6.5). Four ITLB entries are not a functional limit: Linux maps its own
+   text with 4 MiB megapages, so they cover 16 MiB of kernel code.
+3. **Translate only from flops.** Beresheet put the DTLB on a combinational
+   ALU output, and that path is what holds it at 24 MHz. Here the
+   equivalent would be the live D-mem load launch (`alu_result` → cache)
+   and the in-cycle fetch redirect launch (`pred_dir_target` → I port),
+   which are exactly the two paths this repo has already learned to keep
+   short (CLAUDE.md items 1e/1f). §6.5 makes the rule explicit: with
+   translation on, a TLB is looked up only from a registered address.
+4. **Its walker bugs are free test cases.** Three bugs Beresheet found on
+   the way to a shell go straight into the M12 oracle:
+   - a walk must be tied to the VPN it started for, and abandoned if the
+     request moves to another page;
+   - a fault must be remembered per VPN and must never block a new walk,
+     otherwise a page that faulted once stays unreachable (Linux hung on
+     this);
+   - a fetch that already faulted must not start a data walk (a "phantom
+     load" starved the instruction walk the trap was waiting for).
+5. **Area.** Beresheet shows that S/U plus a small Sv32 MMU plus caches
+   fit in about 60% of this device. Its caches are half the size of ours,
+   and it has no predictor and no C decoder. With 43% free at soc-r4, the
+   §4.1 estimates of +1–1.5k cells (S/U) and +2–3k (MMU) for 8-entry TLBs
+   fit. With 4-entry TLBs the MMU estimate drops to +1–2k cells [E].
+6. **No reuse.** Both are MIT-compatible, but the designs differ too much
+   to share code: Verilog-2001 against SystemVerilog, a request/ready port
+   against `native_ram`/`de_t`, and translation before the cache against
+   a VIPT option here. It is a design reference, the same as KianV.
 
 ### 4.3 Blockers to resolve first
 
@@ -576,9 +658,9 @@ as they happen.
 | **M9** | Boot ROM loader: UART (CRC-checked) first, then **SPI flash** via `axi4_lite_spi` | branch | Board: CoreMark loaded from SPI flash into SDRAM and run to `crcfinal=0x4983` | **Load time for a 1 MiB and a 4 MiB image, UART and SPI** |
 | **M9b** | **Boot from the microSD card** (added 2026-11-27, owner request): SPI mode on the existing `axi4_lite_spi`, moved to the TF slot pins (CLK 83, CMD 82, DAT0 84, DAT3 81); loader order SD -> UART; the yload frame in raw sectors at sector 2048, no FAT; faster CRC in the loader | branch | SD-SPI sim model (SDHC + SDSC), `yload_sd` in the SoC regress, `make linux-sd` to `BOOT-OK`; board: Linux from the card | **Load time of the Linux Image from SD**; replaces the configuration-flash path and closes NG-4 |
 | **M10** | **Route A gate:** 6.18 LTS `rv32_nommu_virt`-derived config + BusyBox initramfs, to a shell | branch | Shell prompt in Verilator (`NO_VCD`, long run) and on the board; Spike boots the same image with the same DT; **go/no-go review before Route B** | **Power-on to shell**, split into load / kernel / init |
-| **M11** | Privilege: U/S, `medeleg`/`mideleg`, S-CSRs, `sret`, TSR/TVM/TW, ecall 8/9 | branch | `rv32si` enabled; remaining `rv32mi`; riscv-arch-test privilege suite where applicable; co-sim of S-mode test programs; PnR ×3 | nommu image still boots (regression), time reported |
-| **M12** | Sv32: I/D TLB, hardware PTW, VIPT tag compare, `sfence.vma`, page faults 12/13/15, Svade | branch | riscv-tests **`v` environment** (`rv32ui`/`um`/`ua` re-run under paging); PTW corner-case oracle (superpages, permission and A/D faults); PnR ×3. **Most likely milestone to move the limiter** | nommu regression boot |
-| **M13** | OpenSBI `fw_dynamic` (generic platform + DT) + 6.18 LTS MMU kernel + Buildroot to a shell | branch | Board boot log to a shell; a userspace program using `rdtime` and `fork` | **Power-on to shell**, split into load / OpenSBI / kernel / init |
+| **M11** | Privilege (detailed in §6.5, T3): U/S, `medeleg`/`mideleg`, S-CSRs, `sret`, TSR/TVM/TW, ecall 8/9 | branch | `rv32si` enabled; remaining `rv32mi`; riscv-arch-test privilege suite where applicable; co-sim of S-mode test programs; PnR ×3 | nommu image still boots (regression), time reported |
+| **M12** | Sv32 (detailed in §6.5, T5): I/D TLB, hardware PTW, translation from registered addresses (VIPT as a later option), `sfence.vma`, page faults 12/13/15, Svade | branch | riscv-tests **`v` environment** (`rv32ui`/`um`/`ua` re-run under paging); PTW corner-case oracle (superpages, permission and A/D faults); PnR ×3. **Most likely milestone to move the limiter** | nommu regression boot |
+| **M13** | (detailed in §6.5, T4 + T6) OpenSBI `fw_dynamic` (generic platform + DT) + 6.18 LTS MMU kernel + Buildroot to a shell | branch | Board boot log to a shell; a userspace program using `rdtime` and `fork` | **Power-on to shell**, split into load / OpenSBI / kernel / init |
 
 [E] Calendar for one person: M0–M1 ~3–4 weeks, M2–M7 ~16–22 weeks (M4 and
 M6 widen this range the most), M8–M10 ~6–8 weeks, M11–M13 ~15–18 weeks.
@@ -699,6 +781,64 @@ running log, with every decision taken without supervision, is
 - Branches: M1 → `main-fixes` (reviewed and merged by the owner); Linux
   work → `linux-soc`. Never commit to `main`.
 
+### 6.5 Transition plan: nommu → Sv32 + OpenSBI (added 2026-12-04)
+
+This section turns M11–M13 into ordered steps, T0–T7. It uses what §4.5
+learned from Beresheet and the soc-r4 endpoint list. The milestone rules
+above still apply to every step: regress and compliance green, Spike
+co-sim where ISA changes, and PnR ×3 for every core change.
+
+**Ground rules for the whole transition**
+
+1. **The nommu build stays the fallback until the MMU build boots 5/5 on
+   the board.** S-mode and the MMU are added behind two `rv32_pkg` knobs,
+   `S_MODE_EN` and `SV32_EN`, both defaulting to 0, in the repo's usual
+   A/B style. With both at 0 the core must be cycle-identical to today:
+   same `regress` cycle counts, same nommu boot log and same time to the
+   prompt. That gives every PnR run a one-variable comparison, and it means
+   the board always has a working Linux.
+2. **Branch.** The work goes on `linux-mmu`, created from `linux-soc` at the
+   end of T0. `linux-soc` keeps the board-verified nommu SoC; fixes found on
+   either branch are cherry-picked across.
+3. **Translate only from registered addresses** (§4.5 item 3). Neither TLB
+   is ever fed from `alu_result`, `pred_dir_target` or any other
+   combinational address. When translation is on, the core pays cycles
+   instead. Translation is on only in S/U with `satp.MODE = 1`, or for M
+   accesses with MPRV set. M-mode code (OpenSBI, the loader, the nommu
+   kernel) keeps today's fast paths unchanged.
+4. **Size by PnR, not by hit rate.** TLB entries, and whether a micro-TLB
+   exists, are parameters settled by the endpoint list, as for the PHT.
+
+**Steps**
+
+| Step | Content | Exit criterion | Effort [E] |
+|---|---|---|---|
+| **T0** | **Close Route A and clear the path the trap unit will grow on.** (a) The §6.4 owner items: 5/5 SD boots with power-on → `K` → prompt times, and ≥ 3 PnR runs. (b) soc-r5: **register the trap target** (`vec_target`, or compute it from flopped `mtvec`/cause). soc-r4 shows that the trap-entry target is the worst path (+0.311 ns), and T3 doubles exactly that logic (M or S target, `mtvec` or `stvec`, delegation mux). Trap entry is rare, so one more cycle costs nothing measurable. (c) §6.4 verdict restated. | §6.4 verdict GO or CONDITIONAL with a named mitigation; soc-r5 limiter no longer in `trap_unit` | 1–2 w |
+| **T1** | **Software first, no RTL.** Buildroot (musl, BusyBox) + 6.18 LTS **MMU** kernel (`rv32ima` + C, no FPU) + OpenSBI `fw_dynamic` (generic platform), with our DT extended for S-mode (`mmu-type = "riscv,sv32"`; PLIC context 1 and CLINT already in the DT). Boot on Spike, built from our tree with S-mode and Sv32 enabled, and on QEMU `virt` restricted to our extensions. Record the Image, initramfs and OpenSBI sizes and the free memory at the prompt. | Shell on Spike with our memory map; the §3.6 Route B column replaced by measured figures | 1–2 w |
+| **T2** | **Boot-frame format for several images.** yload loads one frame today. Extend it (or add a manifest at the start of the frame) to place OpenSBI, Image, DTB and initramfs at fixed addresses, using Beresheet's layout: kernel at the base, initramfs at +4 MiB, DTB at +7 MiB − 64 KiB, OpenSBI at +7 MiB, DT memory node 7 MiB. Hand off with the `fw_dynamic` convention (`a0` hart, `a1` DTB, `a2` `fw_dynamic_info`, `next_mode` = S), with `fence.i` before the jump. The nommu single-image frame must keep working. | `make -C sim/soc linux-sd` still boots nommu; a T1 image set loads in sim and OpenSBI prints its banner (it may stop at the first S-mode instruction) | 1 w |
+| **T3 = M11** | **Privilege, behind `S_MODE_EN`.** 2-bit privilege register, `sret`, `medeleg`/`mideleg`, S trap entry into `stvec`, S CSRs (`sstatus`/`sie`/`sip` as views of the M registers, `sscratch`/`sepc`/`scause`/`stval`/`satp` with MODE stored but no translation yet), `mcounteren`/`scounteren`, SEI/STI/SSI, `mip.STIP`/`SSIP` writable from M, TSR/TVM/TW, ecall 9, **MPRV/SUM/MXR**. MPRV is needed before the MMU: OpenSBI emulates the misaligned loads and stores this core traps (§1.3) by reading S memory through MPRV. The privilege and CSR-legality checks ride `de_t` as late exception bits, never on the operand or forwarding path (§4.2, group B). | `rv32si` in `make compliance` (all but `dirty`, which needs T5); new `sw/isa/smode_ops` oracle (delegation, `sret`, interrupt priority across levels, TSR/TW traps; mutation-checked); Spike co-sim of an S-mode program; knob-off build cycle-identical; PnR ×3, knob on and off | 3–4 w |
+| **T4** | **OpenSBI gate without an MMU.** On T3 hardware with `satp` Bare, OpenSBI starts its S-mode **test payload** instead of a kernel. This exercises the SBI console, the SBI timer through `mip.STIP`, delegation, MPRV misaligned emulation and the T2 frame, **with no MMU yet**. A failure here is then a privilege or firmware bug, never a page-table bug. | "Test payload running" plus periodic SBI timer ticks, in sim and **on the board** | 1 w |
+| **T5 = M12** | **Sv32, behind `SV32_EN`.** One `mmu.sv` instantiated twice. Fully associative TLBs, round-robin replacement, 4 MiB megapages, ASID stored and ignored, global flush on `sfence.vma` and on `satp` writes. Svade A/D. A PPN above 32 bits faults. **Data side:** with translation on, every D access goes through the captured launch (`EX_MEM_LAUNCH`, as stores and peri accesses already do), and the DTLB looks up the registered `mem_addr_q`. Hit and permission are therefore known before a posted store retires, so store page faults are precise. Cost: loads in S/U lose the live launch (+1 cycle per load; M-mode keeps it). **Fetch side:** the ITLB looks up a registered PC. With translation on, the in-cycle redirect launch is disabled (+1 cycle per taken redirect in S/U), or a 1-entry same-page micro-TLB compare keeps it; PnR decides. **Walker:** two levels, through the D-cache port; priority: older LSU access, then the data walker, then the instruction walker. Start at ITLB 4 / DTLB 4, then shrink or grow by PnR. | riscv-tests **`v` environment** (`rv32ui`/`um`/`ua`/`uc` under paging) and `rv32si-dirty`; new `sw/isa/sv32_ops` oracle covering 4 KiB pages and megapages, R/W/X/U/SUM/MXR, A/D faults, misaligned megapage, PPN above 4 GiB, `sfence.vma` after a PTE change, MPRV loads, and **the three Beresheet walker bugs** (§4.5 item 4) plus store-fault precision, each mutation-checked; Spike co-sim; nommu boot unchanged with `SV32_EN = 0`; PnR ×3 with the TLB size as the single variable. **The step most likely to move the limiter.** | 6–8 w |
+| **T6 = M13** | **Linux with MMU.** T1 images, T2 frame, T5 hardware: OpenSBI → kernel in S → BusyBox. Sim first (`make -C sim/soc linux-mmu`), then board. | Shell on the board; a userspace program using `rdtime` and `fork`; 5/5 boots; power-on to shell split into load / OpenSBI / kernel / init | 2–3 w |
+| **T7** | **Route B review and cleanup.** Apply §6.3's criteria to the MMU build (the same thresholds; boot time includes OpenSBI). If GO, the MMU build becomes the default of the Linux SoC; nommu stays buildable as long as 6.18 LTS supports it. Optional performance steps, each its own A/B: VIPT lookup inside the cache (the geometry allows it: 4 KiB per way = page size; needs a cache-interface change in the submodule) to get the live load launch back under translation; Sstc; larger TLBs if slack allows. | Review recorded in §6.4's format | 1 w + optional |
+
+Total T0–T7 [E]: **16–22 weeks** for one person, against 15–18 weeks
+for M11–M13 in §6. The difference is T0–T2 and T4: work that was implicit
+before and is now a separate gate.
+
+**Area and timing fallbacks, in order.** If a step fails the §6.3 thresholds:
+(1) spend cycles: captured launches, an ITLB stall cycle, or one more
+cycle on cache hits under translation; (2) shrink the TLBs: DTLB 2, as
+Beresheet does; (3) give up predictor depth (PHT 512 → 128); (4) lower the
+clock. §6.3 calls 25–40 MHz CONDITIONAL; Beresheet runs at 24 MHz.
+Area is not expected to bind: 43% free at soc-r4, against +2–3.5k cells
+for T3 + T5 with 4-entry TLBs [E].
+
+**What does not change:** the cache (C1 write-back, physically tagged; the
+SDRAM base is physical, so no flush is needed on a mapping change), the
+SD boot path, the M8 peripherals (the PLIC already has an S context), and
+`fence.i`.
+
 ---
 
 ## 7. What was verified vs estimated
@@ -715,7 +855,10 @@ External, confirmed by two sources: RV32 nommu in mainline since 6.4
 (release summary + the merged series), working on 6.18 LTS (NEORV32 port).
 KianV's license (ISC, read from `LICENSE.md`), its Sv32 SoC's architecture
 (multicycle, 2 TLBs, I-cache only), and the Tang Nano 20K appearing only in
-its nommu SoC's board list.
+its nommu SoC's board list. Beresheet's architecture, TLB sizes, boot
+layout and license (MIT), read from its repository at `6f940cd` (§4.5);
+its clock and logic share are the author's figures and were not
+reproduced.
 
 External and only partly confirmed: Linux driver register layouts
 (CLINT/PLIC/8250) — M8 takes them from the pinned 6.18 source; whether the
@@ -752,6 +895,11 @@ conservatively and logged in `docs/linux_progress.md`, not asked.
   [Sv32 LICENSE.md](https://github.com/splinedrive/kianRiscV/blob/master/linux_socs/kianv_mc_rv32ima_sv32/LICENSE.md),
   [nommu "Harris mcycle" SoC README (lists tangNano20K)](https://github.com/splinedrive/kianRiscV/blob/master/linux_socs/kianv_harris_mcycle_edition/README.md),
   [tape-out write-up — HTTP 403, not read](https://www.crowdsupply.com/wafer-space/gf180mcu-run-2/updates/taping-out-kianv-a-linux-xv6-capable-risc-v-soc)
+- Beresheet (Sv32 Linux + OpenSBI on a Tang Nano 20K, 2026):
+  [repository](https://github.com/VladislavPerepelichnyi/Beresheet_core),
+  [virtual-memory chapter](https://github.com/VladislavPerepelichnyi/Beresheet_core/blob/main/doc/arch/core/06-virtual-memory.md),
+  [boot chapter](https://github.com/VladislavPerepelichnyi/Beresheet_core/blob/main/doc/arch/core/09-boot.md)
+- OpenSBI: [upstream](https://github.com/riscv-software-src/opensbi)
 - Tang Nano 20K Linux demos: [CNX Software](https://www.cnx-software.com/2023/05/22/25-sipeed-tang-nano-20k-fpga-board-can-simulate-a-risc-v-core-run-linux-retro-games/),
   [linux-on-litex-vexriscv](https://github.com/enjoy-digital/linux-on-litex-vexriscv)
   (its board PR mentions 32 MB SDRAM — inconsistent with this board's 8 MiB,

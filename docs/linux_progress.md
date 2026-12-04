@@ -999,3 +999,20 @@ confirmed in the synthesis log. Reports in `impl/runs/soc-r4/`.
   register `vec_target` (trap entry is rare, a cycle there costs ~nothing)
   or compute it from flopped mtvec/cause.
 - +0.311 is one run, still below the §6.3 +0.7 ns GO line (CONDITIONAL).
+
+## Session 5 (2026-12-04): Route B planning
+
+### Beresheet comparison and the transition plan (docs only)
+The owner pointed at Beresheet_core (VladislavPerepelichnyi), which boots
+Sv32 Linux 6.9 through OpenSBI on a Tang Nano 20K at 24 MHz. Read at
+`6f940cd` and compared in `docs/linux_assessment.md` §4.5; the transition
+from nommu to Sv32 + OpenSBI is planned as steps T0-T7 in §6.5. No RTL
+changed.
+
+| # | Decision | Why |
+|---|---|---|
+| D50 | B5's TLB size (8-16 per side) withdrawn; TLB size becomes a PnR parameter, starting at ITLB 4 / DTLB 4 | Beresheet measured ~3.5 ns per DTLB doubling on this device; like the PHT, the size is set by timing |
+| D51 | With translation on, a TLB is fed only from a registered address; S/U pays cycles (captured D launch, no in-cycle fetch redirect) and M-mode keeps today's fast paths | The combinational ALU-to-DTLB path is what holds Beresheet at 24 MHz; also makes store page faults precise for posted stores |
+| D52 | Route B goes behind `S_MODE_EN` / `SV32_EN` (default 0, cycle-identical when off) on a new branch `linux-mmu`; nommu stays the fallback until the MMU build boots 5/5 | One variable per PnR run, and the board always keeps a working Linux |
+| D53 | Before M11, register the trap-entry target (soc-r5) | soc-r4's limiter is `trap/vec_target`, which M11 doubles (M/S target, delegation) |
+| D54 | MMU memory layout: kernel at the base, initramfs +4 MiB, DTB +7 MiB - 64 KiB, OpenSBI +7 MiB, DT memory 7 MiB | Sv32 kernel needs a 4 MiB-aligned base; Beresheet's working layout |

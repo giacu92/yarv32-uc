@@ -168,8 +168,10 @@ _start:
     sc.w    t3, t2, (t5)
     EXPECT  28, s9, 7
 
-    /* ---- 29: misa now advertises A ---- */
+    /* ---- 29: misa now advertises A (S is checked by csr_ops) ---- */
     csrr    t3, misa
+    li      t0, ~(1 << 18)
+    and     t3, t3, t0
     EXPECT  29, t3, 0x40102105
 
     /* ===== all checks passed ===== */

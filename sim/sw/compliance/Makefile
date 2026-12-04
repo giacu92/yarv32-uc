@@ -28,7 +28,9 @@
 #           implements LR/SC + AMOs and turns Zilx off. On `main` the AMO
 #           opcode is Zilx's and every real AMO is illegal, so it stays off
 #           there.
-#   rv32si  supervisor    -- NOT RUNNABLE. M-mode only, no delegation, no MMU.
+#   rv32si  supervisor    -- built always; RUN only against an S_MODE_EN=1
+#           core (sim/Makefile `compliance` skips it otherwise). dirty needs
+#           Sv32 and is an expected failure until SV32_EN exists.
 #   rv32uf/ud/uzb*/up     -- NOT RUNNABLE. No F/D, no bitmanip, no packed SIMD.
 #
 # Individual tests inside the enabled suites are still expected to fail where
@@ -36,7 +38,7 @@
 # expected failures in sim/Makefile's `compliance` target, not skipped here,
 # so a change in their status is visible instead of hidden.
 
-SUITES ?= rv32ui rv32um rv32ua rv32uc rv32mi
+SUITES ?= rv32ui rv32um rv32ua rv32uc rv32mi rv32si
 
 # One entry per test, "suite/name", discovered from the vendored tree so a
 # suite gaining a test upstream is picked up by re-vendoring alone.

@@ -1016,3 +1016,43 @@ changed.
 | D52 | Route B goes behind `S_MODE_EN` / `SV32_EN` (default 0, cycle-identical when off) on a new branch `linux-mmu`; nommu stays the fallback until the MMU build boots 5/5 | One variable per PnR run, and the board always keeps a working Linux |
 | D53 | Before M11, register the trap-entry target (soc-r5) | soc-r4's limiter is `trap/vec_target`, which M11 doubles (M/S target, delegation) |
 | D54 | MMU memory layout: kernel at the base, initramfs +4 MiB, DTB +7 MiB - 64 KiB, OpenSBI +7 MiB, DT memory 7 MiB | Sv32 kernel needs a 4 MiB-aligned base; Beresheet's working layout |
+
+### T0 board items skipped; UART loader kept (owner, 2026-12-04)
+The owner had no time for the T0 board checks and asked to keep the UART
+loader as the fallback and go straight on with the plan on `linux-mmu`.
+T2 (chainable `YM` frames, `fe7ceda`) keeps the `YL` single-image UART path
+and the SD path unchanged; a chain only adds frames.
+
+### T0b + T3 (M11): S-mode behind `S_MODE_EN` (sim done, NOT PnR'd)
+
+| # | Decision | Why |
+|---|---|---|
+| D55 | D53 implemented as a concatenation, not a register: vectored `mtvec` BASE[5:2] is WARL-forced to 0, so the trap target is `{tvec[31:6], code, 2'b00}` | Removes the `vec_target` carry chain (soc-r4's limiter) at zero cycles; legal WARL, and a VERILATOR assert checks it equals BASE + 4*code |
+| D56 | `S_MODE_EN` in `rv32_pkg` (default 0) gates every S CSR, SRET, delegation and the S trap path | Knob-off build must be cycle-identical (quicksort 48510 both before and after) |
+| D57 | `mip.SEIP` is read-only: it is the PLIC context-1 line only, no software-writable bit ORed in | Simpler and enough for OpenSBI/Linux, which never write SEIP; a spec-allowed choice for a platform without a hypervisor |
+| D58 | `satp` exists but keeps Bare (writes with MODE=1 ignored) until `SV32_EN` | WARL-legal; Linux probes satp and falls back cleanly |
+| D59 | `sstatus.SUM/MXR` are writable even without an MMU | They are state OpenSBI and `rv32mi-illegal` probe for; no effect without translation |
+
+Verified:
+- BSRAM `make regress`: 21/21 with `S_MODE_EN=0` (cycle-identical) and with
+  `=1`. New oracle `sw/isa/smode_ops` (19 checks; with S it runs the whole
+  delegation/sret/TSR/TW/TVM/counteren/interrupt-priority matrix, without S
+  it checks misa and passes). Mutation-checked: deleting delegation,
+  ignoring sie, sret keeping MPRV, ignoring TSR, and S-before-M interrupt
+  priority are each caught.
+- `make compliance`: S=0 73 pass / 4 xfail; S=1 77 pass / 6 xfail. rv32si
+  now builds always and runs only on an S core (`VPARAMS` decides in both
+  BSRAM and SoC targets). Two new S-only expected failures: `rv32si-dirty`
+  (needs Sv32, T5) and, on the Harvard BSRAM core only, `rv32mi-illegal`
+  case 2 -- with S present it goes on to trap `sfence.vma`/`satp` under TVM,
+  and its handler verifies mtval by loading the instruction from mepc, i.e.
+  a data load of I-mem. On the SoC (unified memory) it passes.
+- SoC compliance S=1: 80 pass / 3 xfail (ma_data, pmpaddr, rv32si-dirty).
+- SoC regress S=1: both phases (board SDRAM phase and +SDRAM_CLK0) 28 pass / 1 skipped.
+- Env change for rv32si (`sw/compliance/env/riscv_test.h`): `RVTEST_RV32S`
+  sets MPP=S and delegates SSIP/STIP like upstream; `trap_vector` accepts
+  cause 9; `stvec_handler` delegation done only when the test defines one,
+  so S-less cores never touch stvec/medeleg.
+
+Still open for T3 acceptance: Spike co-sim of an S program, PnR of
+`S_MODE_EN=1` (soc-r5).

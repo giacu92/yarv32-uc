@@ -18,8 +18,14 @@ XFAIL = {
     'rv32ui-ma_data': '539',  # misaligned load/store traps; the test has no handler
     'rv32mi-pmpaddr': '3',    # no PMP
 }
+# rv32si needs a core built with S_MODE_EN=1 (make compliance VPARAMS=-GS_MODE_EN=1
+# passes S_MODE=1 here). Without S the suite is skipped, not failed.
+S_MODE = os.environ.get('S_MODE', '') not in ('', '0')
+if S_MODE:
+    XFAIL['rv32si-dirty'] = '7'   # needs Sv32 (A/D bits) -- plan T5
 
-tests = sorted(d for d in os.listdir(BUILD) if os.path.isdir(os.path.join(BUILD, d)))
+tests = sorted(d for d in os.listdir(BUILD) if os.path.isdir(os.path.join(BUILD, d))
+               and (S_MODE or not d.startswith('rv32si-')))
 if not tests:
     sys.exit('no test images -- make -C sw/compliance RISCV_PREFIX=<prefix> first')
 npass = nx = nfail = 0

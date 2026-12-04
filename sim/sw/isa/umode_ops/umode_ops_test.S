@@ -10,7 +10,8 @@
  *
  * Checks:
  *   1  mstatus.MPP reads 11 out of reset.
- *   2  csrw mstatus with MPP = 01 (S, unsupported) reads back 11 (WARL).
+ *   2  csrw mstatus with MPP = 01 (S) reads back 11 (WARL) without S, and
+ *      01 when misa.S is set (linux-mmu, S_MODE_EN = 1).
  *   3  csrw mstatus with MPP = 00 reads back 00.
  *   4  ecall in U -> mcause 8; trap entry recorded MPP = 00 (came from U);
  *      mepc = the ecall.
@@ -70,7 +71,14 @@ _start:
     csrr    a0, mstatus
     li      t0, 0x1800
     and     a0, a0, t0
-    CHECK   2, a0, 0x1800
+    csrr    t2, misa
+    srli    t2, t2, 18              /* misa.S */
+    andi    t2, t2, 1
+    beqz    t2, 2f
+    CHECK   2, a0, 0x0800           /* S exists: MPP = 01 is legal */
+    j       3f
+2:  CHECK   2, a0, 0x1800
+3:
     /* 3 */
     li      t0, 0x1800
     csrc    mstatus, t0

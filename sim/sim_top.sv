@@ -64,7 +64,9 @@ module sim_top #(
     // costs 1 cycle per mispredict / trap / mret.
     parameter int          EXEC_REDIR_INCYCLE = rv32_pkg::EXEC_REDIR_INCYCLE,
     // -GLSU_LIVE_LOAD=0 captures every bus op (the pre-2026-09-01 LSU).
-    parameter int          LSU_LIVE_LOAD      = rv32_pkg::LSU_LIVE_LOAD
+    parameter int          LSU_LIVE_LOAD      = rv32_pkg::LSU_LIVE_LOAD,
+    // -GS_MODE_EN=1: supervisor mode (plan T3).
+    parameter int          S_MODE_EN          = rv32_pkg::S_MODE_EN
 ) (
     input  wire       clk_i,
     input  wire       rstn_i,
@@ -151,7 +153,8 @@ module sim_top #(
         .MUL_SHARED_DSP    (MUL_SHARED_DSP),
         .BP_PUSH_LOOKUP    (BP_PUSH_LOOKUP),
         .EXEC_REDIR_INCYCLE(EXEC_REDIR_INCYCLE),
-        .LSU_LIVE_LOAD     (LSU_LIVE_LOAD)
+        .LSU_LIVE_LOAD     (LSU_LIVE_LOAD),
+        .S_MODE_EN         (S_MODE_EN)
     ) u_cpu (
         .clk_i       (clk_i),
         .rstn_i      (rstn_i),
@@ -165,6 +168,7 @@ module sim_top #(
         .mtip_i      (mtip),
         .mtime_i     (mtime),
         .meip_i      (meip),
+        .seip_i      (1'b0),                 // the MCU PLIC has no S context
         // BSRAM memories are always coherent: fence.i is a flush + refetch.
         .fencei_req_o(),
         .fencei_ack_i(1'b1)

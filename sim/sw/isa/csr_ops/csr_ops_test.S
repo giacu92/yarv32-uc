@@ -4,7 +4,8 @@
  * failing check number at D-mem 0x2004 next to the 0xBAD marker.
  *
  * Checks:
- *   1  misa == 0x4010_2105 on linux-soc: RV32 I + M + A + C + U (A implemented
+ *   1  misa == 0x4010_2105 on linux-soc: RV32 I + M + A + C + U, or
+ *      0x4014_2105 with S (linux-mmu, S_MODE_EN = 1) (A implemented
  *      2026-11-22). On `main` it is 0x4000_2104, because there the decoder
  *      traps every standard AMO/LR/SC and misa must not advertise A.
  *   2  mcycle advances between two reads.
@@ -22,13 +23,19 @@
  *      0x1001_BFF8 within 64 cycles (time is mtime, not a counter of its
  *      own).
  *  11  timeh == the CLINT mtime_hi MMIO register.
- *  12  csrr of an unimplemented CSR (satp, 0x180) traps: mcause 2, mtval =
- *      the instruction word.
+ *  12  csrr of an unimplemented CSR traps: mcause 2, mtval = the
+ *      instruction word. satp (0x180) without S, hstatus (0x600) with S.
  *  13  csrw to a read-only CSR (cycle) traps, mcause 2.
  *  14  csrrs/csrrsi/csrrci with x0 / zimm 0 on a read-only CSR do NOT trap
  *      (they do not write).
  *  15  mhartid and the other machine information CSRs, and mstatush, read
  *      0 without trapping (mandatory; Linux and OpenSBI read mhartid).
+ *  16  mtvec in VECTORED mode is WARL 64-byte aligned: BASE[5:2] reads 0
+ *      (linux-mmu, 2026-12-04; makes the vectored target a concatenation).
+ *      Direct mode keeps BASE[5:2] as written.
+ *  17  a vectored machine software interrupt lands at BASE + 4*3 (the
+ *      only check of vectored entry in the tree; the trap unit's
+ *      VERILATOR assertion compares it against the adder form).
  *
  * Expected traps: s10 holds the count of traps the test is waiting for. The
  * handler accepts a trap only while s10 != 0, checks mcause == 2, stores
@@ -56,7 +63,12 @@ _start:
 
     /* ---- 1: misa ---- */
     csrr    a0, misa
+    li      t1, 0x40142105       /* with S */
+    li      s11, 1
+    beq     a0, t1, 1f
     CHECK   1, a0, 0x40102105    /* linux-soc: A and U implemented */
+1:  srli    s7, a0, 18           /* s7 = misa.S for the checks below */
+    andi    s7, s7, 1
 
     /* ---- 2: mcycle advances ---- */
     csrr    a0, mcycle
@@ -145,6 +157,7 @@ _start:
     /* ---- 12: unimplemented CSR traps, mtval = instruction ---- */
     li      s10, 1
     li      s9, 0
+    bnez    s7, 1f
 trap12:
     csrr    a0, satp
     li      s11, 12
@@ -153,6 +166,13 @@ trap12:
      * against its encoding: csrr a0, satp = csrrs a0, 0x180, x0 */
     li      t1, 0x18002573
     bne     s9, t1, bad
+    j       2f
+1:  csrr    a0, hstatus            /* no hypervisor: still unimplemented */
+    li      s11, 12
+    bnez    s10, bad
+    li      t1, 0x60002573         /* csrrs a0, 0x600, x0 */
+    bne     s9, t1, bad
+2:
 
     /* ---- 13: write to a read-only CSR traps ---- */
     li      s10, 1
@@ -179,6 +199,41 @@ trap12:
     csrr    a0, 0x310              /* mstatush */
     CHECK   15, a0, 0
 
+    /* ---- 16: mtvec vectored BASE is 64-byte aligned (WARL) ---- */
+    li      s11, 16
+    li      t0, 0x0000103D         /* BASE 0x103C, MODE vectored */
+    csrw    mtvec, t0
+    csrr    a0, mtvec
+    li      t1, 0x00001001         /* BASE[5:2] cleared */
+    bne     a0, t1, bad16
+    li      t0, 0x0000103C         /* same BASE, direct mode */
+    csrw    mtvec, t0
+    csrr    a0, mtvec
+    li      t1, 0x0000103C         /* kept as written */
+    bne     a0, t1, bad16
+
+    /* ---- 17: vectored MSI enters at BASE + 12 ---- */
+    li      s11, 17
+    li      s8, 0
+    la      t0, vec_table
+    ori     t0, t0, 1
+    csrw    mtvec, t0
+    li      t0, 0x8                /* mie.MSIE */
+    csrw    mie, t0
+    li      t2, 0x10010000         /* CLINT msip (linux-soc) */
+    li      t0, 1
+    sw      t0, 0(t2)
+    csrsi   mstatus, 0x8           /* MIE: the interrupt is taken here */
+    li      t0, 64                 /* or within a few cycles: the store */
+1:  addi    t0, t0, -1             /* to msip is posted through the peri */
+    bnez    t0, 1b                 /* bridge and mip samples it a cycle later */
+    csrci   mstatus, 0x8
+    csrw    mie, zero
+    la      t0, trap_handler       /* back to the direct handler */
+    csrw    mtvec, t0
+    li      t1, 0xA5
+    bne     s8, t1, bad
+
     /* ===== all checks passed ===== */
     li      t0, 0x2000
     li      t1, 0x600D
@@ -195,6 +250,44 @@ bad:
     sw      a1, 12(t0)
 badpark:
     j       badpark
+
+bad16:
+    la      t0, trap_handler       /* restore a direct handler first */
+    csrw    mtvec, t0
+    j       bad
+
+    /* Vector table for check 17: 64-byte aligned, entry 3 = MSI. Every
+     * other entry is a failure. */
+    .align  6
+    .option push
+    .option norvc                  /* entries must be 4 bytes: BASE + 4*code */
+vec_table:
+    j       vec_bad                /* 0: sync exceptions */
+    j       vec_bad                /* 1 */
+    j       vec_bad                /* 2 */
+    j       vec_msi                /* 3: MSI */
+    j       vec_bad                /* 4 */
+    j       vec_bad                /* 5 */
+    j       vec_bad                /* 6 */
+    j       vec_bad                /* 7: MTI */
+    j       vec_bad                /* 8 */
+    j       vec_bad                /* 9 */
+    j       vec_bad                /* 10 */
+    j       vec_bad                /* 11: MEI */
+    .option pop
+vec_msi:
+    li      t2, 0x10010000
+    sw      zero, 0(t2)            /* clear msip */
+    csrr    t1, mcause
+    li      t0, 0x80000003
+    bne     t1, t0, vec_bad
+    li      s8, 0xA5
+    mret
+vec_bad:
+    csrw    mie, zero
+    la      t0, trap_handler
+    csrw    mtvec, t0
+    j       bad
 
     .align  2
 trap_handler:

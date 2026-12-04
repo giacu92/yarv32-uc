@@ -67,7 +67,9 @@ module sim_top #(
     // costs 1 cycle per mispredict / trap / mret.
     parameter int                 EXEC_REDIR_INCYCLE = rv32_pkg::EXEC_REDIR_INCYCLE,
     // -GLSU_LIVE_LOAD=0 captures every bus op (the pre-2026-09-01 LSU).
-    parameter int                 LSU_LIVE_LOAD      = rv32_pkg::LSU_LIVE_LOAD
+    parameter int                 LSU_LIVE_LOAD      = rv32_pkg::LSU_LIVE_LOAD,
+    // -GS_MODE_EN=1: supervisor mode (plan T3).
+    parameter int                 S_MODE_EN          = rv32_pkg::S_MODE_EN
 ) (
     input  wire       clk_i,
     input  wire       rstn_i,
@@ -129,6 +131,7 @@ module sim_top #(
     wire                spi_irq;
     wire                gpio_irq;
     wire                meip;
+    wire                seip;  // PLIC context 1 -> mip.SEIP (used when S_MODE_EN)
 
     // -----------------------------------------------------------------
     // CPU. Boots from the bootrom. IMEM_ADDR_W = 32: no fetch fault at all,
@@ -145,7 +148,8 @@ module sim_top #(
         .MUL_SHARED_DSP(MUL_SHARED_DSP),
         .BP_PUSH_LOOKUP(BP_PUSH_LOOKUP),
         .EXEC_REDIR_INCYCLE(EXEC_REDIR_INCYCLE),
-        .LSU_LIVE_LOAD(LSU_LIVE_LOAD)
+        .LSU_LIVE_LOAD(LSU_LIVE_LOAD),
+        .S_MODE_EN(S_MODE_EN)
     ) u_cpu (
         .clk_i       (clk_i),
         .rstn_i      (rstn_i),
@@ -159,6 +163,7 @@ module sim_top #(
         .mtip_i      (mtip),
         .mtime_i     (mtime),
         .meip_i      (meip),
+        .seip_i      (seip),
         .fencei_req_o(fencei_req),
         .fencei_ack_i(fencei_ack)
     );
@@ -577,7 +582,6 @@ module sim_top #(
         plic_irq[PLIC_SRC_GPIO] = gpio_irq;
     end
 
-    wire seip_unused;  // S-mode context, no consumer until M11
 
     axi4_lite_plic_sifive u_plic (
         .clk_i (clk_i),
@@ -585,7 +589,7 @@ module sim_top #(
         .axi   (axi_bus_plic.slave),
         .irq_i (plic_irq),
         .meip_o(meip),
-        .seip_o(seip_unused)
+        .seip_o(seip)
     );
 
     // Double-flop the harness RX line before the UART, exactly as

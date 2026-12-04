@@ -46,7 +46,10 @@ RTL := \
 	$(abspath ..)/sd_spi_model.sv \
 	sim_soc.sv
 TOP := obj_soc/Vsim_top
-VFLAGS := --cc --exe --build --top-module sim_top -Mdir obj_soc -CFLAGS -DSOC_BUILD \
+# VPARAMS: -G overrides for an A/B build, e.g. VPARAMS=-GS_MODE_EN=1. Not a
+# build dependency: `make clean` (or rm -rf obj_soc) when changing it.
+VPARAMS ?=
+VFLAGS := --cc --exe --build --top-module sim_top -Mdir obj_soc -CFLAGS -DSOC_BUILD $(VPARAMS) \
 	-Wno-WIDTH -Wno-UNUSED -Wno-UNOPTFLAT -Wno-LATCH -Wno-INITIALDLY -Wno-TIMESCALEMOD \
 	-Wno-MULTIDRIVEN -Wno-PINMISSING --public-flat-rw --trace \
 	-I$(CORE)/pkg -I$(SNAP)/src/rtl/pkg
@@ -76,7 +79,7 @@ regress: $(TOP)
 	SOC_PLUSARGS="$(SOC_PLUSARGS) +SDRAM_CLK0" python3 regress.py
 .PHONY: regress
 compliance: $(TOP)
-	python3 compliance.py
+	S_MODE=$(if $(findstring S_MODE_EN=1,$(VPARAMS)),1,0) python3 compliance.py
 .PHONY: compliance
 
 # Boot the nommu kernel to the BusyBox shell (M10). Pass = the shell echoes

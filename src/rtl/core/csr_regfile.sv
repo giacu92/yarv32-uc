@@ -41,7 +41,12 @@ import rv32_pkg::*;
 * `regs` (one flop per implemented CSR); no _q/_d (array, not single flop).
 */
 
-module csr_regfile (
+module csr_regfile #(
+    // Supervisor mode (rv32_pkg::S_MODE_EN, plan T3). 0 = M + minimal U,
+    // identical to linux-soc; 1 adds S: the S CSRs, medeleg/mideleg,
+    // m/scounteren, a 2-bit privilege, the S trap-write bundle.
+    parameter int S_MODE_EN = 0
+) (
     input wire clk_i,
     input wire rstn_i,
 
@@ -66,6 +71,14 @@ module csr_regfile (
     input wire [XLEN-1:0] d_mtval_i,
     input wire            we_mstatus_i,
     input wire [XLEN-1:0] d_mstatus_i,
+    // S trap-write bundle (S_MODE_EN; tie 0 otherwise): a trap delegated to
+    // S writes sepc / scause / stval instead of the M registers.
+    input wire            we_sepc_i,
+    input wire [XLEN-1:0] d_sepc_i,
+    input wire            we_scause_i,
+    input wire [XLEN-1:0] d_scause_i,
+    input wire            we_stval_i,
+    input wire [XLEN-1:0] d_stval_i,
 
     // Machine software interrupt pending bit, driven by the MSIP MMIO
     // slave (a write of bit[0] to MSIP_PERI_ADDR sets/clears mip.MSIP).
@@ -86,6 +99,14 @@ module csr_regfile (
     // not by writing mip.
     input wire meip_i,
 
+    // Supervisor external interrupt (S_MODE_EN): the PLIC's context 1.
+    // Read as mip.SEIP. The software-writable SEIP bit of the spec is NOT
+    // implemented (SEIP reads the line only): a csrrs/csrrc on mip would
+    // otherwise copy a momentarily high line into the software bit and leave
+    // an S external interrupt pending forever. Neither OpenSBI nor Linux
+    // writes SEIP.
+    input wire seip_i,
+
     // Combinational CSR taps for the trap unit (mtvec / mepc redirect,
     // mstatus MIE/MPIE, mip / mie for interrupt pending). Separate
     // outputs so the trap path does not steal the async RMW read.
@@ -94,6 +115,13 @@ module csr_regfile (
     output wire [XLEN-1:0] mstatus_o,
     output wire [XLEN-1:0] mip_o,
     output wire [XLEN-1:0] mie_o,
+    // S taps (S_MODE_EN; constant 0 otherwise).
+    output wire [XLEN-1:0] stvec_o,
+    output wire [XLEN-1:0] sepc_o,
+    output wire [XLEN-1:0] medeleg_o,
+    output wire [XLEN-1:0] mideleg_o,
+    output wire [     2:0] mcounteren_o,
+    output wire [     2:0] scounteren_o,
 
     // The CLINT's 64-bit mtime, for the read-only time / timeh CSRs.
     input wire [63:0] mtime_i,
@@ -103,12 +131,11 @@ module csr_regfile (
     // retire-side inputs here when implemented.
     input wire instr_retire_i,  // instruction retired (commit)
 
-    // Current privilege (linux-soc: M and U only, no S). One flop, written
-    // by the trap unit on trap entry (-> M) and on mret (-> mstatus.MPP).
-    // 1 = M, 0 = U. Resets to M.
-    input  wire priv_we_i,
-    input  wire priv_d_i,
-    output wire priv_m_o
+    // Current privilege, PRIV_U / PRIV_S / PRIV_M (S only with S_MODE_EN).
+    // Written by the trap unit on trap entry and on mret / sret. Resets to M.
+    input  wire       priv_we_i,
+    input  wire [1:0] priv_d_i,
+    output wire [1:0] priv_o
 );
     // Index map: implemented CSRs packed into a 9-entry array. The case
     // statements below translate the 12-bit CSR address to/from this index.
@@ -148,39 +175,72 @@ module csr_regfile (
     // linux-soc, 2026-11-27: U-mode is implemented (bit 20). A nommu M-mode
     // Linux kernel runs userspace in U (start_thread clears MPP) and only
     // handles ecall cause 8, so M-only cannot run a single syscall.
-    localparam logic [XLEN-1:0] MISA_RESET = 32'h4010_2105;
-    logic priv_m_q;
+    // S_MODE_EN adds S (bit 18).
+    localparam logic [XLEN-1:0] MISA_RESET = S_MODE_EN ? 32'h4014_2105 : 32'h4010_2105;
+    logic [1:0] priv_q;
+
+    // Supervisor state (S_MODE_EN). sstatus / sie / sip are views of the M
+    // registers, not storage.
+    logic [XLEN-1:0] medeleg_q, mideleg_q, stvec_q, sscratch_q, sepc_q, scause_q, stval_q;
+    logic [XLEN-1:0] satp_q;
+    logic [2:0] mcounteren_q, scounteren_q;
+    // mip as software reads it: the stored bits plus the S external line.
+    wire [XLEN-1:0] mip_rd = S_MODE_EN ? (regs[8] | {22'b0, seip_i, 9'b0}) : regs[8];
 
     always_comb begin
         case (csr_addr_i)
-            CSR_ADDR_MSTATUS:   csr_rdata = regs[0];
-            CSR_ADDR_MISA:      csr_rdata = regs[1];
-            CSR_ADDR_MIE:       csr_rdata = regs[2];
-            CSR_ADDR_MTVEC:     csr_rdata = regs[3];
-            CSR_ADDR_MSCRATCH:  csr_rdata = regs[4];
-            CSR_ADDR_MEPC:      csr_rdata = regs[5];
-            CSR_ADDR_MCAUSE:    csr_rdata = regs[6];
-            CSR_ADDR_MTVAL:     csr_rdata = regs[7];
-            CSR_ADDR_MIP:       csr_rdata = regs[8];
-            CSR_ADDR_MCYCLE:    csr_rdata = regs[9];
-            CSR_ADDR_MINSTRET:  csr_rdata = regs[10];
-            CSR_ADDR_MCYCLEH:   csr_rdata = mcycleh_q;
-            CSR_ADDR_MINSTRETH: csr_rdata = minstreth_q;
-            CSR_ADDR_CYCLE:     csr_rdata = regs[9];
-            CSR_ADDR_TIME:      csr_rdata = mtime_i[31:0];
-            CSR_ADDR_INSTRET:   csr_rdata = regs[10];
-            CSR_ADDR_CYCLEH:    csr_rdata = mcycleh_q;
-            CSR_ADDR_TIMEH:     csr_rdata = mtime_i[63:32];
-            CSR_ADDR_INSTRETH:  csr_rdata = minstreth_q;
-            default:            csr_rdata = '0;  // Unimplemented CSRs read as 0
+            CSR_ADDR_MSTATUS:    csr_rdata = regs[0];
+            CSR_ADDR_MISA:       csr_rdata = regs[1];
+            CSR_ADDR_MIE:        csr_rdata = regs[2];
+            CSR_ADDR_MTVEC:      csr_rdata = regs[3];
+            CSR_ADDR_MSCRATCH:   csr_rdata = regs[4];
+            CSR_ADDR_MEPC:       csr_rdata = regs[5];
+            CSR_ADDR_MCAUSE:     csr_rdata = regs[6];
+            CSR_ADDR_MTVAL:      csr_rdata = regs[7];
+            CSR_ADDR_MIP:        csr_rdata = mip_rd;
+            CSR_ADDR_MCYCLE:     csr_rdata = regs[9];
+            CSR_ADDR_MINSTRET:   csr_rdata = regs[10];
+            CSR_ADDR_MCYCLEH:    csr_rdata = mcycleh_q;
+            CSR_ADDR_MINSTRETH:  csr_rdata = minstreth_q;
+            CSR_ADDR_CYCLE:      csr_rdata = regs[9];
+            CSR_ADDR_TIME:       csr_rdata = mtime_i[31:0];
+            CSR_ADDR_INSTRET:    csr_rdata = regs[10];
+            CSR_ADDR_CYCLEH:     csr_rdata = mcycleh_q;
+            CSR_ADDR_TIMEH:      csr_rdata = mtime_i[63:32];
+            CSR_ADDR_INSTRETH:   csr_rdata = minstreth_q;
+            // Supervisor (decode makes them illegal when S_MODE_EN = 0).
+            CSR_ADDR_MEDELEG:    csr_rdata = medeleg_q;
+            CSR_ADDR_MIDELEG:    csr_rdata = mideleg_q;
+            CSR_ADDR_MCOUNTEREN: csr_rdata = {29'b0, mcounteren_q};
+            CSR_ADDR_SSTATUS:    csr_rdata = regs[0] & SSTATUS_MASK;
+            CSR_ADDR_SIE:        csr_rdata = regs[2] & mideleg_q;
+            CSR_ADDR_STVEC:      csr_rdata = stvec_q;
+            CSR_ADDR_SCOUNTEREN: csr_rdata = {29'b0, scounteren_q};
+            CSR_ADDR_SSCRATCH:   csr_rdata = sscratch_q;
+            CSR_ADDR_SEPC:       csr_rdata = sepc_q;
+            CSR_ADDR_SCAUSE:     csr_rdata = scause_q;
+            CSR_ADDR_STVAL:      csr_rdata = stval_q;
+            CSR_ADDR_SIP:        csr_rdata = mip_rd & mideleg_q;
+            CSR_ADDR_SATP:       csr_rdata = satp_q;
+            default:             csr_rdata = '0;  // Unimplemented CSRs read as 0
         endcase
     end
 
     always_ff @(posedge clk_i) begin
         if (!rstn_i) begin
-            priv_m_q    <= 1'b1;
-            mcycleh_q   <= '0;
-            minstreth_q <= '0;
+            priv_q       <= PRIV_M;
+            medeleg_q    <= '0;
+            mideleg_q    <= '0;
+            stvec_q      <= '0;
+            sscratch_q   <= '0;
+            sepc_q       <= '0;
+            scause_q     <= '0;
+            stval_q      <= '0;
+            satp_q       <= '0;
+            mcounteren_q <= '0;
+            scounteren_q <= '0;
+            mcycleh_q    <= '0;
+            minstreth_q  <= '0;
             for (int i = 0; i < NCSR; i++) begin
 
                 if (i == 0) begin
@@ -207,7 +267,7 @@ module csr_regfile (
                 minstreth_q <= minstret_inc[63:32];
             end
 
-            if (priv_we_i) priv_m_q <= priv_d_i;
+            if (priv_we_i) priv_q <= priv_d_i;
 
             // --- Trap-write bundle (one cycle, each a distinct CSR).
             // Priority over the RMW port: a trap suppresses the RMW this
@@ -221,28 +281,53 @@ module csr_regfile (
             // MPP is WARL {00, 11}: 00 stays U, anything else (including the
             // unsupported S encoding 01) reads back M. Other bits raw (only
             // M-mode can write mstatus). ---
-            if (!we_mstatus_i && csr_wren_i && (csr_addr_i == CSR_ADDR_MSTATUS))
-                regs[0] <= {
-                    csr_data_i[31:13],
-                    (csr_data_i[12:11] == MSTATUS_MPP_U) ? MSTATUS_MPP_U : MSTATUS_MPP_M,
-                    csr_data_i[10:0]
-                };
+            if (!we_mstatus_i && csr_wren_i && (csr_addr_i == CSR_ADDR_MSTATUS)) begin
+                if (S_MODE_EN) begin
+                    // Only the M/S/U fields are writable; MPP is WARL
+                    // {U, S, M}, the reserved 2'b10 reads back M.
+                    regs[0] <= (regs[0] & ~MSTATUS_WMASK_MSU) | (csr_data_i & MSTATUS_WMASK_MSU);
+                    if (csr_data_i[12:11] == 2'b10)
+                        regs[0][MSTATUS_MPP_HI:MSTATUS_MPP_LO] <= MSTATUS_MPP_M;
+                end else begin
+                    regs[0] <= {
+                        csr_data_i[31:13],
+                        (csr_data_i[12:11] == MSTATUS_MPP_U) ? MSTATUS_MPP_U : MSTATUS_MPP_M,
+                        csr_data_i[10:0]
+                    };
+                end
+            end
+            // sstatus: the S view of mstatus.
+            if (S_MODE_EN && !we_mstatus_i && csr_wren_i && (csr_addr_i == CSR_ADDR_SSTATUS))
+                regs[0] <= (regs[0] & ~SSTATUS_MASK) | (csr_data_i & SSTATUS_MASK);
 
-            // --- mtvec RMW: BASE in [31:2] raw; MODE masked to direct /
-            // vectored only ({1'b0, bit[0]} — bit[1] cleared, other modes
-            // collapse to direct). ---
+            // --- mtvec RMW: MODE masked to direct / vectored only
+            // ({1'b0, bit[0]} — bit[1] cleared, other modes collapse to
+            // direct). BASE in [31:2] raw in direct mode; in VECTORED mode
+            // BASE is WARL 64-byte aligned (BASE[5:2] forced to 0, a
+            // constraint the privileged spec allows). That makes the
+            // vectored target BASE | 4*code a wire concatenation in
+            // trap_unit instead of a 32-bit adder: the adder's carry chain
+            // was the end of soc-r4's worst path (mip -> interrupt cause ->
+            // vec_target -> fetch pc_q), and every cause code fits in 4 bits.
             if (csr_wren_i && (csr_addr_i == CSR_ADDR_MTVEC))
-                regs[3] <= {csr_data_i[31:2], 1'b0, csr_data_i[0]};
+                regs[3] <= {
+                    csr_data_i[31:6], csr_data_i[0] ? 4'b0000 : csr_data_i[5:2], 1'b0, csr_data_i[0]
+                };
 
             // --- mie RMW: raw. MSIE / MTIE / MEIE are all backed by a real
             // pending source (msip_peri / clint_timer / the peri IRQ tree). ---
-            if (csr_wren_i && (csr_addr_i == CSR_ADDR_MIE)) regs[2] <= csr_data_i;
+            if (csr_wren_i && (csr_addr_i == CSR_ADDR_MIE))
+                regs[2] <= S_MODE_EN ? (csr_data_i & 32'h0000_0AAA) : csr_data_i;
+            // sie: the delegated bits of mie.
+            if (S_MODE_EN && csr_wren_i && (csr_addr_i == CSR_ADDR_SIE))
+                regs[2] <= (regs[2] & ~mideleg_q) | (csr_data_i & mideleg_q);
 
             // --- mscratch RMW: raw. ---
             if (csr_wren_i && (csr_addr_i == CSR_ADDR_MSCRATCH)) regs[4] <= csr_data_i;
 
             // --- mepc / mcause / mtval RMW: raw (trap write above wins). ---
-            if (!we_mepc_i && csr_wren_i && (csr_addr_i == CSR_ADDR_MEPC)) regs[5] <= csr_data_i;
+            if (!we_mepc_i && csr_wren_i && (csr_addr_i == CSR_ADDR_MEPC))
+                regs[5] <= S_MODE_EN ? {csr_data_i[31:1], 1'b0} : csr_data_i;
             if (!we_mcause_i && csr_wren_i && (csr_addr_i == CSR_ADDR_MCAUSE))
                 regs[6] <= csr_data_i;
             if (!we_mtval_i && csr_wren_i && (csr_addr_i == CSR_ADDR_MTVAL)) regs[7] <= csr_data_i;
@@ -255,11 +340,55 @@ module csr_regfile (
             regs[8][3]  <= msip_i;
             regs[8][7]  <= mtip_i;
             regs[8][11] <= meip_i;
-            if (csr_wren_i && (csr_addr_i == CSR_ADDR_MIP)) begin
+            if (S_MODE_EN) begin
+                // SSIP and STIP are software-writable from M; SSIP also
+                // from S through sip when delegated. SEIP is the line only
+                // (see seip_i). Every other bit reads 0.
+                if (csr_wren_i && (csr_addr_i == CSR_ADDR_MIP)) begin
+                    regs[8][1] <= csr_data_i[1];
+                    regs[8][5] <= csr_data_i[5];
+                end
+                if (csr_wren_i && (csr_addr_i == CSR_ADDR_SIP) && mideleg_q[1])
+                    regs[8][1] <= csr_data_i[1];
+            end else if (csr_wren_i && (csr_addr_i == CSR_ADDR_MIP)) begin
                 regs[8][2:0]   <= csr_data_i[2:0];
                 regs[8][6:4]   <= csr_data_i[6:4];
                 regs[8][10:8]  <= csr_data_i[10:8];
                 regs[8][31:12] <= csr_data_i[31:12];
+            end
+
+            // --- Supervisor registers (S_MODE_EN). The S trap-write
+            // bundle wins over a CSR write, as for the M registers. ---
+            if (S_MODE_EN) begin
+                if (we_sepc_i) sepc_q <= d_sepc_i;
+                else if (csr_wren_i && (csr_addr_i == CSR_ADDR_SEPC))
+                    sepc_q <= {csr_data_i[31:1], 1'b0};
+                if (we_scause_i) scause_q <= d_scause_i;
+                else if (csr_wren_i && (csr_addr_i == CSR_ADDR_SCAUSE)) scause_q <= csr_data_i;
+                if (we_stval_i) stval_q <= d_stval_i;
+                else if (csr_wren_i && (csr_addr_i == CSR_ADDR_STVAL)) stval_q <= csr_data_i;
+                if (csr_wren_i && (csr_addr_i == CSR_ADDR_MEDELEG))
+                    medeleg_q <= csr_data_i & MEDELEG_MASK;
+                if (csr_wren_i && (csr_addr_i == CSR_ADDR_MIDELEG))
+                    mideleg_q <= csr_data_i & MIDELEG_MASK;
+                if (csr_wren_i && (csr_addr_i == CSR_ADDR_MCOUNTEREN))
+                    mcounteren_q <= csr_data_i[2:0];
+                if (csr_wren_i && (csr_addr_i == CSR_ADDR_SCOUNTEREN))
+                    scounteren_q <= csr_data_i[2:0];
+                if (csr_wren_i && (csr_addr_i == CSR_ADDR_SSCRATCH)) sscratch_q <= csr_data_i;
+                // stvec: same WARL as mtvec (vectored BASE 64-byte aligned).
+                if (csr_wren_i && (csr_addr_i == CSR_ADDR_STVEC))
+                    stvec_q <= {
+                        csr_data_i[31:6],
+                        csr_data_i[0] ? 4'b0000 : csr_data_i[5:2],
+                        1'b0,
+                        csr_data_i[0]
+                    };
+                // satp: Bare only until the MMU exists (MODE is WARL; a
+                // write selecting Sv32 is ignored as a whole, as the spec
+                // requires for an unsupported mode). Linux probes this.
+                if (csr_wren_i && (csr_addr_i == CSR_ADDR_SATP) && !csr_data_i[31])
+                    satp_q <= csr_data_i;
             end
 
             // --- mcycle / minstret RMW (overrides the increment above). ---
@@ -285,16 +414,22 @@ module csr_regfile (
         else csr_rdata_q <= csr_rdata;
     end
 
-    assign csr_data_o = csr_rdata_q;
+    assign csr_data_o   = csr_rdata_q;
 
     // Trap-unit taps (combinational). mip_o reflects the live msip_i /
     // mtip_i / meip_i bits via regs[8] (updated every cycle above).
-    assign mtvec_o    = regs[3];
-    assign mepc_o     = regs[5];
-    assign mstatus_o  = regs[0];
-    assign mip_o      = regs[8];
-    assign mie_o      = regs[2];
-    assign priv_m_o   = priv_m_q;
+    assign mtvec_o      = regs[3];
+    assign mepc_o       = regs[5];
+    assign mstatus_o    = regs[0];
+    assign mip_o        = mip_rd;
+    assign mie_o        = regs[2];
+    assign priv_o       = priv_q;
+    assign stvec_o      = S_MODE_EN ? stvec_q : '0;
+    assign sepc_o       = S_MODE_EN ? sepc_q : '0;
+    assign medeleg_o    = S_MODE_EN ? medeleg_q : '0;
+    assign mideleg_o    = S_MODE_EN ? mideleg_q : '0;
+    assign mcounteren_o = S_MODE_EN ? mcounteren_q : '0;
+    assign scounteren_o = S_MODE_EN ? scounteren_q : '0;
 
 `ifdef VERILATOR
     // Sim-only: mirror the reset values at time 0 so waveforms/logs do not
@@ -313,7 +448,7 @@ module csr_regfile (
         regs[10]    = '0;
         mcycleh_q   = '0;
         minstreth_q = '0;
-        priv_m_q    = 1'b1;
+        priv_q      = PRIV_M;
     end
 `endif
 

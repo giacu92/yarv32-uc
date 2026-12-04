@@ -115,6 +115,14 @@ package rv32_pkg;
     // run, and soc-r4 isolates the SD boot change.
     localparam int unsigned FE_HEAD_REG = 0;
 
+    // Supervisor mode (linux-mmu, plan T3 = M11, 2026-12-04). 1 = S-mode,
+    // medeleg/mideleg, the S CSRs, sret, MPRV/SUM/MXR, TVM/TSR/TW,
+    // mcounteren/scounteren, sfence.vma (a nop until SV32_EN). 0 = the
+    // linux-soc core (M + minimal U), cycle-identical to it. 0 until the
+    // MMU build boots (D52): one variable per PnR run; sim A/B with
+    // -GS_MODE_EN=1.
+    localparam int unsigned S_MODE_EN = 0;
+
     // Zilx (custom indexed loads under the standard AMO major opcode). 1 on
     // `main`, where firmware may use it; 0 on the Linux branch (`linux-soc`),
     // where no toolchain emits it and the opcode belongs to the A extension.
@@ -572,7 +580,8 @@ package rv32_pkg;
         SYS_MRET,
         SYS_WFI,
         SYS_FENCE,
-        SYS_FENCE_I
+        SYS_FENCE_I,
+        SYS_SRET     // S_MODE_EN only; sfence.vma decodes as SYS_FENCE (a nop)
     } sys_op_t;
 
     // mcause exception / interrupt codes (mcause[31]=1 -> interrupt).
@@ -586,6 +595,10 @@ package rv32_pkg;
     localparam logic [XLEN-1:0] MCAUSE_SAD_ACC = 32'h0000_0007;  // store/AMO access fault
     localparam logic [XLEN-1:0] MCAUSE_ECALL_M = 32'h0000_000B;  // env call from M-mode (11)
     localparam logic [XLEN-1:0] MCAUSE_ECALL_U = 32'h0000_0008;  // env call from U-mode (8)
+    localparam logic [XLEN-1:0] MCAUSE_ECALL_S = 32'h0000_0009;  // env call from S-mode (9)
+    localparam logic [XLEN-1:0] MCAUSE_SSI = 32'h8000_0001;  // supervisor software interrupt
+    localparam logic [XLEN-1:0] MCAUSE_STI = 32'h8000_0005;  // supervisor timer interrupt
+    localparam logic [XLEN-1:0] MCAUSE_SEI = 32'h8000_0009;  // supervisor external interrupt
     localparam logic [XLEN-1:0] MCAUSE_MSI = 32'h8000_0003;  // machine software interrupt
     localparam logic [XLEN-1:0] MCAUSE_MTI = 32'h8000_0007;  // machine timer interrupt
     localparam logic [XLEN-1:0] MCAUSE_MEI = 32'h8000_000B;  // machine external interrupt
@@ -595,6 +608,34 @@ package rv32_pkg;
     localparam int MSTATUS_MPIE_BIT = 7;  // prior MIE (saved on trap entry)
     localparam int MSTATUS_MPP_LO = 11;  // MPP[1:0]: 00=U, 01=S, 11=M
     localparam int MSTATUS_MPP_HI = 12;
+    // Supervisor fields (S_MODE_EN).
+    localparam int MSTATUS_SIE_BIT = 1;
+    localparam int MSTATUS_SPIE_BIT = 5;
+    localparam int MSTATUS_SPP_BIT = 8;
+    localparam int MSTATUS_MPRV_BIT = 17;
+    localparam int MSTATUS_SUM_BIT = 18;
+    localparam int MSTATUS_MXR_BIT = 19;
+    localparam int MSTATUS_TVM_BIT = 20;
+    localparam int MSTATUS_TW_BIT = 21;
+    localparam int MSTATUS_TSR_BIT = 22;
+    // Writable mstatus bits: M + U (linux-soc) and M + S + U (S_MODE_EN).
+    // Everything else (FS, VS, XS, SD, UBE/SBE/MBE) is read-only 0.
+    localparam logic [XLEN-1:0] MSTATUS_WMASK_MU = 32'h0000_1888;
+    localparam logic [XLEN-1:0] MSTATUS_WMASK_MSU = 32'h007E_19AA;
+    // sstatus is a view of mstatus: SIE, SPIE, SPP, SUM, MXR.
+    localparam logic [XLEN-1:0] SSTATUS_MASK = 32'h000C_0122;
+    // Delegable exceptions: 0-9, 12, 13, 15 (ecall-from-M (11) and the
+    // reserved 10/14 are read-only 0). Delegable interrupts: SSI, STI, SEI.
+    localparam logic [XLEN-1:0] MEDELEG_MASK = 32'h0000_B3FF;
+    localparam logic [XLEN-1:0] MIDELEG_MASK = 32'h0000_0222;
+    // Software-writable mip bits from M (SSIP, STIP, SEIP) and from S via
+    // sip (SSIP only). MSIP/MTIP/MEIP follow their sources.
+    localparam logic [XLEN-1:0] MIP_WMASK_S = 32'h0000_0222;
+    localparam logic [XLEN-1:0] SIP_WMASK = 32'h0000_0002;
+    // Privilege encodings (priv[1:0], also the MPP encoding).
+    localparam logic [1:0] PRIV_U = 2'b00;
+    localparam logic [1:0] PRIV_S = 2'b01;
+    localparam logic [1:0] PRIV_M = 2'b11;
     // linux-soc: M and U are implemented (no S), so MPP is WARL {00, 11}.
     // (On `main` only M exists and MPP is read-only 2'b11.)
     localparam logic [1:0] MSTATUS_MPP_M = 2'b11;
@@ -607,29 +648,43 @@ package rv32_pkg;
 
 
     typedef enum logic [11:0] {
-        CSR_ADDR_MSTATUS   = 12'h300,
-        CSR_ADDR_MISA      = 12'h301,
-        CSR_ADDR_MIE       = 12'h304,
-        CSR_ADDR_MTVEC     = 12'h305,
-        CSR_ADDR_MSCRATCH  = 12'h340,
-        CSR_ADDR_MEPC      = 12'h341,
-        CSR_ADDR_MCAUSE    = 12'h342,
-        CSR_ADDR_MTVAL     = 12'h343,
-        CSR_ADDR_MIP       = 12'h344,
-        CSR_ADDR_MCYCLE    = 12'hB00,
-        CSR_ADDR_MINSTRET  = 12'hB02,
+        CSR_ADDR_MSTATUS    = 12'h300,
+        CSR_ADDR_MISA       = 12'h301,
+        CSR_ADDR_MIE        = 12'h304,
+        CSR_ADDR_MTVEC      = 12'h305,
+        CSR_ADDR_MSCRATCH   = 12'h340,
+        CSR_ADDR_MEPC       = 12'h341,
+        CSR_ADDR_MCAUSE     = 12'h342,
+        CSR_ADDR_MTVAL      = 12'h343,
+        CSR_ADDR_MIP        = 12'h344,
+        CSR_ADDR_MCYCLE     = 12'hB00,
+        CSR_ADDR_MINSTRET   = 12'hB02,
         // Upper halves of the 64-bit machine counters (RV32 only).
-        CSR_ADDR_MCYCLEH   = 12'hB80,
-        CSR_ADDR_MINSTRETH = 12'hB82,
+        CSR_ADDR_MCYCLEH    = 12'hB80,
+        CSR_ADDR_MINSTRETH  = 12'hB82,
         // Zicntr unprivileged read-only shadows. cycle/instret mirror
         // mcycle/minstret; time mirrors the CLINT's mtime (clint_timer
         // mtime_o -> CPU mtime_i), not a counter of its own.
-        CSR_ADDR_CYCLE     = 12'hC00,
-        CSR_ADDR_TIME      = 12'hC01,
-        CSR_ADDR_INSTRET   = 12'hC02,
-        CSR_ADDR_CYCLEH    = 12'hC80,
-        CSR_ADDR_TIMEH     = 12'hC81,
-        CSR_ADDR_INSTRETH  = 12'hC82
+        CSR_ADDR_CYCLE      = 12'hC00,
+        CSR_ADDR_TIME       = 12'hC01,
+        CSR_ADDR_INSTRET    = 12'hC02,
+        CSR_ADDR_CYCLEH     = 12'hC80,
+        CSR_ADDR_TIMEH      = 12'hC81,
+        CSR_ADDR_INSTRETH   = 12'hC82,
+        // Supervisor (S_MODE_EN).
+        CSR_ADDR_MEDELEG    = 12'h302,
+        CSR_ADDR_MIDELEG    = 12'h303,
+        CSR_ADDR_MCOUNTEREN = 12'h306,
+        CSR_ADDR_SSTATUS    = 12'h100,
+        CSR_ADDR_SIE        = 12'h104,
+        CSR_ADDR_STVEC      = 12'h105,
+        CSR_ADDR_SCOUNTEREN = 12'h106,
+        CSR_ADDR_SSCRATCH   = 12'h140,
+        CSR_ADDR_SEPC       = 12'h141,
+        CSR_ADDR_SCAUSE     = 12'h142,
+        CSR_ADDR_STVAL      = 12'h143,
+        CSR_ADDR_SIP        = 12'h144,
+        CSR_ADDR_SATP       = 12'h180
     } csr_addr_t;
 
     // D/E pipeline register: everything decode produces for a (future)

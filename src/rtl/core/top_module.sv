@@ -275,7 +275,8 @@ module top_module (
         .MUL_SHARED_DSP    (rv32_pkg::MUL_SHARED_DSP),
         .BP_PUSH_LOOKUP    (rv32_pkg::BP_PUSH_LOOKUP),
         .EXEC_REDIR_INCYCLE(rv32_pkg::EXEC_REDIR_INCYCLE),
-        .LSU_LIVE_LOAD     (rv32_pkg::LSU_LIVE_LOAD)
+        .LSU_LIVE_LOAD     (rv32_pkg::LSU_LIVE_LOAD),
+        .S_MODE_EN         (rv32_pkg::S_MODE_EN)
     ) u_cpu (
         .clk_i       (clk_core),
         .rstn_i      (rstn_core),
@@ -290,6 +291,7 @@ module top_module (
         .mtip_i      (mtip),
         .mtime_i     (mtime),
         .meip_i      (meip),
+        .seip_i      (1'b0),                 // the MCU PLIC has no S context
         // BSRAM memories are always coherent: fence.i is a flush + refetch.
         .fencei_req_o(),
         .fencei_ack_i(1'b1)

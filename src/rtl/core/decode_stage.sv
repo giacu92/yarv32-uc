@@ -102,7 +102,10 @@ module decode_stage #(
     //       what rv32_pkg ships -- 1 has never been through PnR).
     // Functionally safe either way -- de_t carries the index the bits were
     // read at, so training always updates the entry the lookup used.
-    parameter int BP_PUSH_LOOKUP = 1
+    parameter int BP_PUSH_LOOKUP = 1,
+    // Supervisor mode (rv32_pkg::S_MODE_EN): S CSRs and their privilege
+    // checks, sret, sfence.vma, TVM/TSR/TW, counter enables.
+    parameter int S_MODE_EN = 0
 ) (
     input wire clk_i,
     input wire rstn_i,
@@ -151,10 +154,20 @@ module decode_stage #(
     input wire stall_i,
     input wire flush_i,
 
-    // Current privilege, 1 = M, 0 = U (a flop in csr_regfile). Changes only
-    // on trap entry / mret, both of which redirect and flush decode, so the
-    // value seen here always belongs to the instruction being decoded.
-    input wire priv_m_i,
+    // Current privilege, PRIV_U / PRIV_S / PRIV_M (a flop in csr_regfile).
+    // Changes only on trap entry / mret / sret, all of which redirect and
+    // flush decode, so the value seen here always belongs to the
+    // instruction being decoded.
+    input wire [1:0] priv_i,
+    // S_MODE_EN: mstatus.TVM / TW / TSR and the counter enables, for the
+    // privilege checks. Flops in csr_regfile; written by CSR instructions,
+    // which hold decode while they execute, so a check sees the new value
+    // from the next instruction on.
+    input wire       tvm_i,
+    input wire       tw_i,
+    input wire       tsr_i,
+    input wire [2:0] mcounteren_i,
+    input wire [2:0] scounteren_i,
 
     // Execute writeback observation for the forward path: when execute
     // retires a register write this cycle (ex_wb_en_i) to a destination
@@ -687,8 +700,30 @@ module decode_stage #(
                 12'h306, 12'h310, 12'hF11, 12'hF12, 12'hF13, 12'hF14, 12'hF15, 12'h7A0, 12'h7A1,
                 12'h7A2, 12'h7A3:
             return 1'b1;
+            CSR_ADDR_MEDELEG, CSR_ADDR_MIDELEG, CSR_ADDR_SSTATUS, CSR_ADDR_SIE, CSR_ADDR_STVEC,
+                CSR_ADDR_SCOUNTEREN, CSR_ADDR_SSCRATCH, CSR_ADDR_SEPC, CSR_ADDR_SCAUSE,
+                CSR_ADDR_STVAL, CSR_ADDR_SIP, CSR_ADDR_SATP:
+            return S_MODE_EN != 0;
             default: return 1'b0;
         endcase
+    endfunction
+
+    wire priv_m = (priv_i == PRIV_M);
+
+    // S_MODE_EN: may the current mode access CSR a at all? The level is
+    // a[9:8] (00 U, 01 S, 11 M; 10 is hypervisor, absent, treated as M).
+    // On top: satp in S with TVM = 1, and the counters (0xC00-0xC1F /
+    // 0xC80-0xC9F) need mcounteren in S, and also scounteren in U.
+    function automatic logic csr_priv_ok(input logic [11:0] a);
+        logic [1:0] lvl;
+        logic       cnt_ok;
+        lvl    = (a[9:8] == 2'b10) ? PRIV_M : a[9:8];
+        cnt_ok = 1'b1;
+        if (a[11:8] == 4'hC && a[6:5] == 2'b00 && a[4:0] < 5'd3) begin
+            if (priv_i != PRIV_M && !mcounteren_i[a[1:0]]) cnt_ok = 1'b0;
+            if (priv_i == PRIV_U && !scounteren_i[a[1:0]]) cnt_ok = 1'b0;
+        end
+        return (priv_i >= lvl) && cnt_ok && !(a == CSR_ADDR_SATP && priv_i == PRIV_S && tvm_i);
     endfunction
 
     // ---- Field extraction ----
@@ -1331,8 +1366,10 @@ module decode_stage #(
                     // delegated to U either.
                     if (!csr_addr_known(
                             funct12
-                        ) || (funct12[11:10] == 2'b11 &&
-                              (funct3[1:0] == 2'b01 || rs1_field != 5'd0)) || !priv_m_i)
+                        ) || (funct12[11:10] == 2'b11 && (funct3[1:0] == 2'b01 || rs1_field !=
+                                                          5'd0)) || (S_MODE_EN ? !csr_priv_ok(
+                            funct12
+                        ) : !priv_m))
                         dec_illegal = 1'b1;
                 end else begin
                     // Trap-entry / return / halt ops (funct3 == 0). Retire
@@ -1342,11 +1379,12 @@ module decode_stage #(
                     // retire; mret/wfi are legal no-side-eff at decode.
                     // SFENCE.VMA (no VM) stays illegal -> traps as illegal.
                     if (funct12 == 12'h000) begin  // ECALL -> env call from M or U
-                        sys_op      = SYS_ECALL;
+                        sys_op = SYS_ECALL;
                         dec_illegal = 1'b0;
-                        exc_req     = 1'b1;
-                        exc_cause   = priv_m_i ? MCAUSE_ECALL_M : MCAUSE_ECALL_U;
-                        exc_tval    = '0;
+                        exc_req = 1'b1;
+                        exc_cause = priv_m ?
+                            MCAUSE_ECALL_M : (priv_i == PRIV_S) ? MCAUSE_ECALL_S : MCAUSE_ECALL_U;
+                        exc_tval = '0;
                     end else if (funct12 == 12'h001) begin  // EBREAK -> breakpoint
                         sys_op      = SYS_EBREAK;
                         dec_illegal = 1'b0;
@@ -1358,12 +1396,32 @@ module decode_stage #(
                         // In U-mode WFI is illegal: with no S-mode the spec
                         // only allows it in U if it completes in bounded
                         // time, and here it halts until an interrupt.
-                        sys_op      = priv_m_i ? SYS_WFI : SYS_NONE;
-                        dec_illegal = !priv_m_i;
+                        // S_MODE_EN: legal in S unless mstatus.TW.
+                        if (S_MODE_EN && priv_i == PRIV_S && !tw_i) begin
+                            sys_op      = SYS_WFI;
+                            dec_illegal = 1'b0;
+                        end else begin
+                            sys_op      = priv_m ? SYS_WFI : SYS_NONE;
+                            dec_illegal = !priv_m;
+                        end
                     end else if (funct7 == 7'b0011000 && rs2_field == 5'b00010 &&
                                  rs1_field == 5'b00000) begin  // MRET
-                        sys_op      = priv_m_i ? SYS_MRET : SYS_NONE;
-                        dec_illegal = !priv_m_i;  // mret needs M
+                        sys_op      = priv_m ? SYS_MRET : SYS_NONE;
+                        dec_illegal = !priv_m;  // mret needs M
+                    end else if (S_MODE_EN && funct7 == 7'b0001000 && rs2_field == 5'b00010 &&
+                                 rs1_field == 5'b00000 && rd_field == 5'b00000) begin  // SRET
+                        // M, or S unless mstatus.TSR.
+                        if (priv_m || (priv_i == PRIV_S && !tsr_i)) begin
+                            sys_op      = SYS_SRET;
+                            dec_illegal = 1'b0;
+                        end else dec_illegal = 1'b1;
+                    end else if (S_MODE_EN && funct7 == 7'b0001001 && rd_field == 5'b00000) begin
+                        // SFENCE.VMA: M, or S unless mstatus.TVM. A nop
+                        // (SYS_FENCE) until the MMU exists.
+                        if (priv_m || (priv_i == PRIV_S && !tvm_i)) begin
+                            sys_op      = SYS_FENCE;
+                            dec_illegal = 1'b0;
+                        end else dec_illegal = 1'b1;
                     end else if (funct7 == 7'b0001001) begin  // SFENCE.VMA -> illegal (no VM)
                         dec_illegal = 1'b1;
                     end else begin

@@ -78,7 +78,10 @@ module rv32imac_zicsr_zifencei #(
     // Forwarded to execute: whether an aligned D-mem load launches its bus
     // request live from alu_result. 0 captures every bus op, which is the
     // pre-2026-09-01 LSU -- the safe fallback. See execute_stage.sv.
-    parameter int LSU_LIVE_LOAD = 1
+    parameter int LSU_LIVE_LOAD = 1,
+    // Supervisor mode (rv32_pkg::S_MODE_EN, plan T3). Forwarded to the CSR
+    // file, the trap unit and decode.
+    parameter int S_MODE_EN = 0
 ) (
     input wire clk_i,
     input wire rstn_i,
@@ -116,6 +119,9 @@ module rv32imac_zicsr_zifencei #(
     // IRQ tree (currently the UART's level IRQ). Drives mip.MEIP. Read-only
     // from CSR write — SW clears it by servicing the peripheral.
     input wire meip_i,
+    // Supervisor external interrupt (PLIC context 1), mip.SEIP. Ignored
+    // when S_MODE_EN = 0.
+    input wire seip_i,
 
     // fence.i handshake with the memory system. fencei_req_o is a LEVEL held
     // from execute's EX_FENCEI until fencei_ack_i (a one-cycle pulse). A top
@@ -230,7 +236,11 @@ module rv32imac_zicsr_zifencei #(
     // resolved cause, and the resolved redirect fed back to execute.
     wire we_mepc, we_mcause, we_mtval, we_mstatus;
     wire [XLEN-1:0] d_mepc, d_mcause, d_mtval, d_mstatus;
-    wire sync_trap_req, mret_req, take_interrupt;
+    wire sync_trap_req, mret_req, take_interrupt, sret_req;
+    wire we_sepc, we_scause, we_stval;
+    wire [XLEN-1:0] d_sepc, d_scause, d_stval;
+    wire [XLEN-1:0] csr_stvec, csr_sepc, csr_medeleg, csr_mideleg;
+    wire [2:0] csr_mcounteren, csr_scounteren;
     wire [XLEN-1:0] trap_cause, trap_tval, trap_pc;
     wire            int_pending;
     wire [XLEN-1:0] int_cause;
@@ -320,11 +330,14 @@ module rv32imac_zicsr_zifencei #(
     // write commits the RMW result from execute (csr_wdata / csr_we).
     // Both ports address the op currently in execute (single CSR op at a
     // time).
-    // Current privilege (M = 1, U = 0) and its trap-unit update.
-    wire priv_m, priv_we, priv_d;
+    // Current privilege (PRIV_*) and its trap-unit update.
+    wire priv_we;
+    wire [1:0] priv, priv_d;
     wire wfi_wake;  // WFI resume: mip & mie, not gated by mstatus.MIE
 
-    csr_regfile u_csr_regfile (
+    csr_regfile #(
+        .S_MODE_EN(S_MODE_EN)
+    ) u_csr_regfile (
         .clk_i         (clk_i),
         .rstn_i        (rstn_i),
         .csr_addr_i    (de_bus.csr_addr),
@@ -339,19 +352,32 @@ module rv32imac_zicsr_zifencei #(
         .d_mtval_i     (d_mtval),
         .we_mstatus_i  (we_mstatus),
         .d_mstatus_i   (d_mstatus),
+        .we_sepc_i     (we_sepc),
+        .d_sepc_i      (d_sepc),
+        .we_scause_i   (we_scause),
+        .d_scause_i    (d_scause),
+        .we_stval_i    (we_stval),
+        .d_stval_i     (d_stval),
         .msip_i        (msip_i),
         .mtip_i        (mtip_i),
         .meip_i        (meip_i),
+        .seip_i        (seip_i),
         .mtime_i       (mtime_i),
         .mtvec_o       (csr_mtvec),
         .mepc_o        (csr_mepc),
         .mstatus_o     (csr_mstatus),
         .mip_o         (csr_mip),
         .mie_o         (csr_mie),
+        .stvec_o       (csr_stvec),
+        .sepc_o        (csr_sepc),
+        .medeleg_o     (csr_medeleg),
+        .mideleg_o     (csr_mideleg),
+        .mcounteren_o  (csr_mcounteren),
+        .scounteren_o  (csr_scounteren),
         .instr_retire_i(ex_commit),
         .priv_we_i     (priv_we),
         .priv_d_i      (priv_d),
-        .priv_m_o      (priv_m)
+        .priv_o        (priv)
     );
 
     // Trap unit (combinational peer of the execute stage): consumes the
@@ -360,16 +386,23 @@ module rv32imac_zicsr_zifencei #(
     // the fetch redirect, and reports the pending+enabled interrupt and its
     // resolved cause back to execute. int_pending / int_cause depend only on
     // the CSR taps (no loop through the triggers).
-    trap_unit u_trap (
+    trap_unit #(
+        .S_MODE_EN(S_MODE_EN)
+    ) u_trap (
         .mtvec_i         (csr_mtvec),
         .mepc_i          (csr_mepc),
         .mstatus_i       (csr_mstatus),
         .mip_i           (csr_mip),
         .mie_i           (csr_mie),
-        .priv_m_i        (priv_m),
+        .stvec_i         (csr_stvec),
+        .sepc_i          (csr_sepc),
+        .medeleg_i       (csr_medeleg),
+        .mideleg_i       (csr_mideleg),
+        .priv_i          (priv),
         .take_trap_i     (sync_trap_req),
         .take_interrupt_i(take_interrupt),
-        .mret_i          (mret_req),
+        .mret_i          (mret_req & ~sret_req),
+        .sret_i          (sret_req),
         .cause_i         (trap_cause),
         .tval_i          (trap_tval),
         .pc_i            (trap_pc),
@@ -383,6 +416,12 @@ module rv32imac_zicsr_zifencei #(
         .csr_d_mtval_o   (d_mtval),
         .csr_we_mstatus_o(we_mstatus),
         .csr_d_mstatus_o (d_mstatus),
+        .csr_we_sepc_o   (we_sepc),
+        .csr_d_sepc_o    (d_sepc),
+        .csr_we_scause_o (we_scause),
+        .csr_d_scause_o  (d_scause),
+        .csr_we_stval_o  (we_stval),
+        .csr_d_stval_o   (d_stval),
         .int_pending_o   (int_pending),
         .wfi_wake_o      (wfi_wake),
         .int_cause_o     (int_cause),
@@ -392,7 +431,8 @@ module rv32imac_zicsr_zifencei #(
 
     decode_stage #(
         .BP_EN         (BP_EN),
-        .BP_PUSH_LOOKUP(BP_PUSH_LOOKUP)
+        .BP_PUSH_LOOKUP(BP_PUSH_LOOKUP),
+        .S_MODE_EN     (S_MODE_EN)
     ) u_decode (
         .clk_i                (clk_i),
         .rstn_i               (rstn_i),
@@ -415,7 +455,12 @@ module rv32imac_zicsr_zifencei #(
         .rs2_data_i           (rs2_data),
         .stall_i              (ex_stall),
         .flush_i              (ex_flush),
-        .priv_m_i             (priv_m),
+        .priv_i               (priv),
+        .tvm_i                (csr_mstatus[MSTATUS_TVM_BIT]),
+        .tw_i                 (csr_mstatus[MSTATUS_TW_BIT]),
+        .tsr_i                (csr_mstatus[MSTATUS_TSR_BIT]),
+        .mcounteren_i         (csr_mcounteren),
+        .scounteren_i         (csr_scounteren),
         .ex_wb_en_i           (wb_en),
         .ex_wb_addr_i         (wb_addr),
         .ex_wb_data_i         (wb_data),
@@ -466,6 +511,7 @@ module rv32imac_zicsr_zifencei #(
         .trap_redirect_addr_i(trap_redirect_addr),
         .sync_trap_req_o     (sync_trap_req),
         .mret_req_o          (mret_req),
+        .sret_o              (sret_req),
         .take_interrupt_o    (take_interrupt),
         .trap_cause_o        (trap_cause),
         .trap_tval_o         (trap_tval),

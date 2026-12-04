@@ -210,7 +210,7 @@ module top_soc (
     wire                spi_irq;
     wire                gpio_irq;
     wire                meip;
-    wire                seip_unused;  // S-mode context, no consumer until M11
+    wire                seip;  // PLIC context 1 -> mip.SEIP (used when S_MODE_EN)
 
     // fence.i: the CPU holds the level request, the cache writes back dirty
     // D-lines, invalidates the I-cache and pulses the ack.
@@ -223,7 +223,8 @@ module top_soc (
         .MUL_SHARED_DSP    (rv32_pkg::MUL_SHARED_DSP),
         .BP_PUSH_LOOKUP    (rv32_pkg::BP_PUSH_LOOKUP),
         .EXEC_REDIR_INCYCLE(rv32_pkg::EXEC_REDIR_INCYCLE),
-        .LSU_LIVE_LOAD     (rv32_pkg::LSU_LIVE_LOAD)
+        .LSU_LIVE_LOAD     (rv32_pkg::LSU_LIVE_LOAD),
+        .S_MODE_EN         (rv32_pkg::S_MODE_EN)
     ) u_cpu (
         .clk_i       (clk_core),
         .rstn_i      (rstn_core),
@@ -237,6 +238,7 @@ module top_soc (
         .mtip_i      (mtip),
         .mtime_i     (mtime),
         .meip_i      (meip),
+        .seip_i      (seip),
         .fencei_req_o(fencei_req),
         .fencei_ack_i(fencei_ack)
     );
@@ -574,7 +576,7 @@ module top_soc (
         .axi   (axi_bus_plic.slave),
         .irq_i (plic_irq),
         .meip_o(meip),
-        .seip_o(seip_unused)
+        .seip_o(seip)
     );
 
     // -----------------------------------------------------------------

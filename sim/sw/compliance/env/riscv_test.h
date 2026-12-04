@@ -67,12 +67,24 @@
 
 #define RVTEST_RV64M RVTEST_RV32M
 
-// No S-mode on this core. The rv32mi wrappers around the rv64si sources
-// already redefine RVTEST_RV64S to RVTEST_RV32M themselves; these definitions
-// only exist so that a source which does not can still assemble, and it will
-// run in M-mode.
-#define RVTEST_RV32S RVTEST_RV32M
-#define RVTEST_RV64S RVTEST_RV32M
+// Supervisor suites (rv32si). Only meaningful on a build with S_MODE_EN=1;
+// sim/Makefile's `compliance` target runs them only there. Same as upstream:
+// MPP = S, so the mret at the end of reset_vector enters the body in S, and
+// SSIP/STIP delegated so the body may poke its own software/timer pending
+// bits. The rv32mi wrappers around the rv64si sources redefine RVTEST_RV64S
+// to RVTEST_RV32M themselves and so never reach this.
+#define RVTEST_ENABLE_SUPERVISOR                                        \
+  li a0, MSTATUS_MPP & (MSTATUS_MPP >> 1);                              \
+  csrs mstatus, a0;                                                     \
+  li a0, SIP_SSIP | SIP_STIP;                                           \
+  csrs mideleg, a0;
+
+#define RVTEST_RV32S                                                    \
+  .macro init;                                                          \
+  RVTEST_ENABLE_SUPERVISOR;                                             \
+  .endm
+
+#define RVTEST_RV64S RVTEST_RV32S
 
 // XLEN self-check: on RV32, 1<<31 is negative. A 64-bit core would fall
 // through to RVTEST_PASS, i.e. report "passed" rather than execute a test
@@ -127,6 +139,7 @@
         .section .text.init;                                            \
         .align  6;                                                      \
         .weak mtvec_handler;                                            \
+        .weak stvec_handler;                                            \
         .globl _start;                                                  \
 _start:                                                                 \
         /* reset vector: the core boots at I-mem 0 and link_harvard.ld   \
@@ -143,6 +156,8 @@ trap_vector:                                                            \
            CAUSE_MACHINE_ECALL. */                                        \
         csrr t5, mcause;                                                \
         li t6, CAUSE_USER_ECALL;                                        \
+        beq t5, t6, write_tohost;                                       \
+        li t6, CAUSE_SUPERVISOR_ECALL;                                  \
         beq t5, t6, write_tohost;                                       \
         li t6, CAUSE_MACHINE_ECALL;                                     \
         beq t5, t6, write_tohost;                                       \
@@ -171,7 +186,22 @@ reset_vector:                                                           \
         la t0, trap_vector;                                             \
         csrw mtvec, t0;                                                 \
         CHECK_XLEN;                                                     \
-        csrwi mstatus, 0;                                               \
+        /* Only an rv32si body defines stvec_handler; then delegate to   \
+           it exactly the exceptions upstream does. Skipped otherwise,   \
+           because on an S_MODE_EN=0 build stvec and medeleg do not      \
+           exist and writing them traps as illegal. Both reset to 0, so  \
+           upstream's DELEGATE_NO_TRAPS has nothing to clear. */         \
+        la t0, stvec_handler;                                           \
+        beqz t0, 2f;                                                    \
+        csrw stvec, t0;                                                 \
+        li t0, (1 << CAUSE_LOAD_PAGE_FAULT) |                           \
+               (1 << CAUSE_STORE_PAGE_FAULT) |                          \
+               (1 << CAUSE_FETCH_PAGE_FAULT) |                          \
+               (1 << CAUSE_MISALIGNED_FETCH) |                          \
+               (1 << CAUSE_USER_ECALL) |                                \
+               (1 << CAUSE_BREAKPOINT);                                 \
+        csrw medeleg, t0;                                               \
+2:      csrwi mstatus, 0;                                               \
         init;                                                           \
         EXTRA_INIT;                                                     \
         EXTRA_INIT_TIMER;                                               \

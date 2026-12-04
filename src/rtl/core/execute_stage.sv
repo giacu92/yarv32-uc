@@ -118,7 +118,8 @@ module execute_stage #(
 
     // Triggers + payload to the trap unit.
     output wire            sync_trap_req_o,   // sync exception entry
-    output wire            mret_req_o,        // mret return
+    output wire            mret_req_o,        // mret OR sret return (an "xret")
+    output wire            sret_o,            // ... and it is an sret (S_MODE_EN)
     output wire            take_interrupt_o,  // async interrupt entry
     output wire [XLEN-1:0] trap_cause_o,      // mcause value
     output wire [XLEN-1:0] trap_tval_o,       // mtval value
@@ -712,7 +713,9 @@ module execute_stage #(
     // freeze drops out and the interrupt proceeds.
     // =================================================================
     wire is_wfi_op = (de_i.sys_op == SYS_WFI);
-    wire is_mret_op = (de_i.sys_op == SYS_MRET);
+    // sret (S_MODE_EN) behaves exactly like mret here -- it commits and
+    // redirects -- and only the trap unit tells them apart (sret_o).
+    wire is_mret_op = (de_i.sys_op == SYS_MRET) | (de_i.sys_op == SYS_SRET);
 
     // WFI halt state. Declared early: wfi_stall / freeze gate the trap
     // predicates below, and freeze extends the downstream stall.
@@ -781,6 +784,7 @@ module execute_stage #(
     // Export the triggers + payload to the trap unit (CPU top).
     assign sync_trap_req_o  = sync_trap_req;
     assign mret_req_o       = mret_req;
+    assign sret_o           = mret_req & (de_i.sys_op == SYS_SRET);
     assign take_interrupt_o = take_interrupt;
     assign trap_cause_o     = trap_cause;
     assign trap_tval_o      = trap_tval;

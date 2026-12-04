@@ -24,7 +24,7 @@
 # supplies upstream's encoding.h; macros/scalar supplies test_macros.h.
 
 ifeq ($(strip $(SUITE))$(strip $(TEST)),)
-$(error test.mk needs SUITE=<rv32ui|rv32um|rv32uc|rv32mi> and TEST=<name>)
+$(error test.mk needs SUITE=<rv32ui|rv32um|rv32ua|rv32uc|rv32mi|rv32si> and TEST=<name>)
 endif
 
 BUILD   := build/$(SUITE)-$(TEST)

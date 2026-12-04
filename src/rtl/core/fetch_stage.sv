@@ -195,6 +195,16 @@ module fetch_stage #(
     // that mux removes the whole leg and leaves the predicted redirect -- the
     // common case at 88-99% accuracy -- still launching in-cycle.
     parameter int EXEC_REDIR_INCYCLE = 1,
+    // Trap-class redirects (sync trap, interrupt, mret, sret) launching
+    // in-cycle. 1 = as before: they share branch_addr_i with mispredicts.
+    // 0 = a trap redirect only loads pc_q and the read goes out next cycle
+    // (+1 cycle per trap); the in-cycle launch takes branch_nt_addr_i, the
+    // mispredict-only target, so the trap target never reaches the I-side
+    // address. soc-r6s (S_MODE_EN=1, 2026-12-04) failed at -3.23 ns on
+    // PLIC -> interrupt pick -> M/S delegation -> tvec mux -> trap target
+    // -> imem_req.addr -> launch -> cache slot lookup. The CPU top sets it
+    // to !S_MODE_EN, so the S-less build is unchanged.
+    parameter int TRAP_REDIR_INCYCLE = 1,
     // Buffer-head read select shape (timing knob, behaviour-identical).
     //   0 = one 3-bit head_q drives every read mux, and head+1 is an adder
     //       on it -- the shape of the frozen MCU run 8 and of soc-r1..r3.
@@ -221,6 +231,10 @@ module fetch_stage #(
     input wire            stall_i,
     input wire            branch_valid_i,
     input wire [XLEN-1:0] branch_addr_i,
+    // TRAP_REDIR_INCYCLE = 0 only: branch_valid_i is a trap-class redirect,
+    // and the redirect target excluding traps (unused otherwise).
+    input wire            branch_trap_i,
+    input wire [XLEN-1:0] branch_nt_addr_i,
 
     // Decode-time predicted redirect (branch predictor). Lower priority than
     // the execute redirect: a mispredict / trap / mret / interrupt resolved in
@@ -366,8 +380,13 @@ module fetch_stage #(
     // appear here: pred_addr_i is src_pc+imm or the RAS top, both off the
     // register file. branch_addr_i is NOT, and putting it here is what took
     // the 2026-09-01 run to -3.812 ns (see EXEC_REDIR_INCYCLE).
-    wire incycle_launch = (EXEC_REDIR_INCYCLE != 0) ? redirect : pred_redirect;
-    wire [XLEN-1:0] incycle_addr = (EXEC_REDIR_INCYCLE != 0) ? redirect_addr : pred_addr_i;
+    wire exec_incycle = (EXEC_REDIR_INCYCLE != 0) && branch_valid_i &&
+        ((TRAP_REDIR_INCYCLE != 0) || !branch_trap_i);
+    wire incycle_launch = exec_incycle || pred_redirect;
+    wire [XLEN-1:0]
+        exec_incycle_addr = (TRAP_REDIR_INCYCLE != 0) ? branch_addr_i : branch_nt_addr_i;
+    wire [XLEN-1:0] incycle_addr = ((EXEC_REDIR_INCYCLE != 0) && branch_valid_i) ?
+        exec_incycle_addr : pred_addr_i;
     wire [XLEN-1:0]
         issue_addr = incycle_launch ? incycle_addr : redir_launched_q ? pc_next_block : pc_q;
 
@@ -394,7 +413,7 @@ module fetch_stage #(
     // pc_q (= the target) next cycle. branch_valid_i is a module input driven
     // by a flop-fed comparison in execute, so this term costs nothing on the
     // address path -- it gates the enable, not the address.
-    wire exec_redir_hold = (EXEC_REDIR_INCYCLE == 0) && branch_valid_i;
+    wire exec_redir_hold = branch_valid_i && !exec_incycle;
     wire bus_issue = (inflight_q < 2'd2) && (available_issue >= 5'd2) &&
         (incycle_launch || !pc_fault) && !exec_redir_hold;
     // A fault pushes 1 word and launches no read -> its own >=1 gate. Hold it

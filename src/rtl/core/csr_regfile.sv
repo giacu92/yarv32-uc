@@ -176,7 +176,17 @@ module csr_regfile #(
     // Linux kernel runs userspace in U (start_thread clears MPP) and only
     // handles ecall cause 8, so M-only cannot run a single syscall.
     // S_MODE_EN adds S (bit 18).
-    localparam logic [XLEN-1:0] MISA_RESET = S_MODE_EN ? 32'h4014_2105 : 32'h4010_2105;
+    // linux-mmu, 2026-12-04: M is bit 12. Every value above (0x...2105,
+    // 0x...2104) set bit 13, which is N (user-level interrupts), and left
+    // M clear -- OpenSBI's banner printed "Base ISA: rv32iacn". Spelled out
+    // by letter now so it cannot drift again.
+    localparam logic [XLEN-1:0] MISA_RESET = (32'd1 << 30)  // MXL = 1: RV32
+    | (32'(S_MODE_EN) << 18)  // S
+    | (32'd1 << 20)  // U
+    | (32'd1 << 12)  // M
+    | (32'd1 << 8)  // I
+    | (32'd1 << 2)  // C
+    | (32'd1 << 0);  // A
     logic [1:0] priv_q;
 
     // Supervisor state (S_MODE_EN). sstatus / sie / sip are views of the M
@@ -387,8 +397,12 @@ module csr_regfile #(
                 // satp: Bare only until the MMU exists (MODE is WARL; a
                 // write selecting Sv32 is ignored as a whole, as the spec
                 // requires for an unsupported mode). Linux probes this.
+                // ASID (bits 30:22) is not implemented and reads 0 (D63):
+                // Linux writes all-ones and enables its ASID allocator if
+                // any bit sticks, after which it stops flushing on context
+                // switch -- wrong for a TLB that does not tag by ASID.
                 if (csr_wren_i && (csr_addr_i == CSR_ADDR_SATP) && !csr_data_i[31])
-                    satp_q <= csr_data_i;
+                    satp_q <= {10'b0, csr_data_i[21:0]};
             end
 
             // --- mcycle / minstret RMW (overrides the increment above). ---

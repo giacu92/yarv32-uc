@@ -4,10 +4,12 @@
  * failing check number at D-mem 0x2004 next to the 0xBAD marker.
  *
  * Checks:
- *   1  misa == 0x4010_2105 on linux-soc: RV32 I + M + A + C + U, or
- *      0x4014_2105 with S (linux-mmu, S_MODE_EN = 1) (A implemented
- *      2026-11-22). On `main` it is 0x4000_2104, because there the decoder
- *      traps every standard AMO/LR/SC and misa must not advertise A.
+ *   1  misa == 0x4010_1105 on linux-soc: RV32 I + M + A + C + U, or
+ *      0x4014_1105 with S (linux-mmu, S_MODE_EN = 1) (A implemented
+ *      2026-11-22). Until 2026-12-04 this expected 0x...2105, which has
+ *      bit 13 (N) where M (bit 12) belongs -- the oracle had enshrined the
+ *      RTL's bug; OpenSBI's "Base ISA: rv32iacn" exposed it. The constants
+ *      are now built from letters.
  *   2  mcycle advances between two reads.
  *   3  cycle (0xC00) tracks mcycle: read back-to-back, within 16 cycles.
  *   4  instret counts exactly: two reads 10 nops apart differ by 11 (the
@@ -63,10 +65,10 @@ _start:
 
     /* ---- 1: misa ---- */
     csrr    a0, misa
-    li      t1, 0x40142105       /* with S */
+    li      t1, (1<<30)|(1<<20)|(1<<18)|(1<<12)|(1<<8)|(1<<2)|1  /* with S */
     li      s11, 1
     beq     a0, t1, 1f
-    CHECK   1, a0, 0x40102105    /* linux-soc: A and U implemented */
+    CHECK   1, a0, (1<<30)|(1<<20)|(1<<12)|(1<<8)|(1<<2)|1  /* RV32 U M I C A */
 1:  srli    s7, a0, 18           /* s7 = misa.S for the checks below */
     andi    s7, s7, 1
 

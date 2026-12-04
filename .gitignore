@@ -90,3 +90,5 @@ sim/cosim/smode/spike.log
 sim/cosim/smode/rtl.trace
 sim/cosim/smode/rtl.stdout
 sim/soc/linux_*_run/
+sim/soc/t4_run/
+sim/soc/opensbi_run/

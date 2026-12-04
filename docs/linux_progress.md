@@ -1107,3 +1107,87 @@ fabric levels in one cycle as in PnR run 1 of the MCU), then
 `head_q[1] -> u_cache slot_lookup_q / fetch req_pc_q` (+0.486), then
 `u_cache rq_blk_q -> fetch buf_pred_lo_q` (+0.827). Nothing in the list
 is new logic from T3.
+
+### T1 done (background agent, 2026-12-04): MMU Linux + OpenSBI on Spike/QEMU
+Outside this repo, in `~/yarv-linux` (notes `NOTES-mmu.md`, build
+`build-mmu.sh`, images `mmu/images/`, boot set `Image`, `rootfs.cpio`,
+`yarv-mmu-soc.dtb`, `fw_dynamic.bin`). OpenSBI 1.8.1 fw_dynamic -> Linux
+6.18.64 Sv32 in S -> BusyBox hush in U reaches an interactive prompt on
+Spike (`--priv=msu --pmpregions=0`, rv32imac_zicsr_zifencei_zicntr, no
+Sstc) and on QEMU `virt` with `pmp=false` (also with `priv_spec=v1.10.0`).
+The D54 layout fits unchanged (Image 1.31 MB in memory of 4 MiB; cpio
+207 KB; DTB 1.7 KB; OpenSBI reserves 320 KiB of its 1 MiB). 12.62 M
+instructions to the prompt: OpenSBI 3.89 M, kernel 8.66 M. MemTotal 5852 kB
+against nommu's 6664 kB.
+
+Requirements it found, checked against T3:
+- Already met: `mstatush` reads 0 without trapping (OpenSBI clears it on
+  every trap entry); `scounteren` exists whenever `misa.S` does (OpenSBI
+  writes it unconditionally); `menvcfg` / `mcountinhibit` trap (if
+  `menvcfg` existed, `menvcfgh` would have to as well); `medeleg` bits
+  12/13/15 writable; precise `ebreak` (semihosting probe); illegal-CSR
+  traps precise; **`mip.SEIP` RMW only touches the software bit** -- D57
+  makes SEIP read-only, so the in-tree Spike's SEIP storm (only one typed
+  line accepted; a Spike `csrs.cc` bug, QEMU is fine) cannot happen here.
+- **New for T5: `satp.ASID` must read 0** (or the TLB must really tag by
+  ASID). Linux writes all-ones to ASID and reads it back; any sticking bit
+  enables its ASID allocator and it stops flushing on context switch, which
+  with a global-flush, ASID-ignoring TLB is silent cross-process corruption
+  after the first fork. §6.5's "ASID stored and ignored" is therefore wrong:
+  **ASID is NOT stored** (D63).
+- `time` reads go direct when OpenSBI sets `mcounteren.TM` (it does when
+  the probe passes), else trap and are emulated -- both work.
+
+### Paused (owner request, 2026-12-04 late) -- state and resume point
+Committed on `linux-mmu`: fe7ceda (T2), 9e97c54 (T0b+T3), 3f15747 (S
+co-sim, D60/D61), 8f8196e (D62, soc-r5a/soc-r6).
+
+UNCOMMITTED in the working tree (all sim-verified except the last item):
+- D63 `satp.ASID` reads 0 + `smode_ops` check (mutation-checked).
+- `misa` M bit: every value since `main` set bit 13 (N) instead of 12 (M)
+  -- OpenSBI printed `rv32iacn`. Now built from letters; `csr_ops` /
+  `amo_ops` expectations fixed (they had enshrined the bug). **`main` has
+  the same bug (0x4000_2104) -- fix it on `main-fixes`.** BSRAM regress
+  21/21 and compliance 73+4 / 77+6 green; SoC regress 28/1 skipped both
+  phases; T4 rerun PASS with OpenSBI now reporting `Base ISA: rv32imac`
+  (both built before the incomplete TRAP_REDIR_INCYCLE edit).
+- T4 harness `sim/soc/opensbi.py` + payload `sim/sw/sbi_payload/`: OpenSBI
+  1.8.1 fw_dynamic via the real loader from the SD model (T2 chain) ->
+  S payload: DBCN console, misaligned lw emulated through MPRV, rdtime, 3
+  SBI timer ticks, `T4-OK` at 39.5 M cycles. **T4 PASSES in sim.**
+- T1 report logged (above), D63.
+- **INCOMPLETE, does not build yet**: `TRAP_REDIR_INCYCLE` (fetch
+  parameter + `branch_trap_i`/`branch_nt_addr_i`; execute outputs
+  `branch_trap_o`/`branch_nt_addr_o`). Still to do: wire both in
+  `rv32imac_zicsr_zifencei.sv` and pass `TRAP_REDIR_INCYCLE = !S_MODE_EN`
+  to fetch. Why: **soc-r6s (S_MODE_EN=1) failed at -3.23 ns** --
+  `u_plic prio_q -> interrupt pick -> priv/delegation -> sync_cause ->
+  tvec mux -> trap redirect_addr -> fetch imem_req.addr -> launch ->
+  u_cache slot_lookup_q`. A trap redirect then loads only pc_q (+1 cycle
+  per trap) and the trap target leaves the I-side address path.
+
+Next steps, in order:
+1. Finish the TRAP_REDIR_INCYCLE wiring; regress/compliance/cosims both
+   ways (S off must stay cycle-identical), SoC regress, T4 again; commit
+   with D63/misa/T4.
+2. PnR soc-r7s (S on). If still negative, next lever: register the PLIC
+   meip/seip lines (+1 cycle interrupt latency, free).
+3. T4 on the board (board on the Gowin host; needs an S=1 bitstream that
+   closes timing, i.e. after step 2).
+4. T5 Sv32 behind `SV32_EN` (ASID reads 0 per D63), then T6, T7.
+
+### Resumed (2026-12-04): TRAP_REDIR_INCYCLE wired, committed with D63 / misa / T4
+`rv32imac_zicsr_zifencei.sv` now passes `TRAP_REDIR_INCYCLE = !S_MODE_EN`
+to fetch and wires execute's `branch_trap_o` / `branch_nt_addr_o`. With S
+on, a trap-class redirect (sync trap, interrupt, mret, sret) only loads
+`pc_q` and its read goes out next cycle; mispredicts and fence.i keep the
+in-cycle launch through `branch_nt_addr`, which carries no trap target.
+With S off the build is unchanged.
+
+Verified on this tree: BSRAM regress 21/21 S off and S on (quicksort
+48510 both); compliance 73+4 xfail (S off) / 77+6 (S on); cosims
+quicksort / ecall / smode PASS; SoC regress 28 pass / 1 skipped both
+phases (S off); SoC compliance S on 80+3 xfail; T4 PASS, `T4-OK` at
+39 538 811 cycles (39 538 791 before: +20, one cycle per trap redirect).
+
+Next: PnR soc-r7s with S on, then T4 on the board, then T5.

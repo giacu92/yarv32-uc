@@ -147,6 +147,10 @@ module execute_stage #(
     // Branch redirect to fetch.
     output wire            branch_valid_o,
     output wire [XLEN-1:0] branch_addr_o,
+    // branch_valid_o is a trap-class redirect, and the target excluding
+    // traps (for fetch's in-cycle launch when TRAP_REDIR_INCYCLE = 0).
+    output wire            branch_trap_o,
+    output wire [XLEN-1:0] branch_nt_addr_o,
 
     // Branch-predictor training (at resolve). Execute is the golden resolver:
     // it drives the PHT/GHR/RAS update for the one control-flow instruction
@@ -1332,10 +1336,11 @@ module execute_stage #(
     // fence.i adds a third source: its retire redirects to pc_link. It needs
     // no new address -- a fence.i has branch_type BR_NONE, so branch_taken is
     // 0 and the existing mux already yields pc_link.
-    assign branch_valid_o = mispredict | trap_redirect_req | fencei_done;
-    assign branch_addr_o = trap_redirect_req ?
-        trap_redirect_addr_i : (branch_taken ? branch_target : pc_link);
-    assign flush_o = branch_valid_o;
+    assign branch_valid_o   = mispredict | trap_redirect_req | fencei_done;
+    assign branch_nt_addr_o = branch_taken ? branch_target : pc_link;
+    assign branch_addr_o    = trap_redirect_req ? trap_redirect_addr_i : branch_nt_addr_o;
+    assign branch_trap_o    = trap_redirect_req;
+    assign flush_o          = branch_valid_o;
 
     // =================================================================
     // Predictor training (at resolve). Drives the PHT sat-update + GHR shift

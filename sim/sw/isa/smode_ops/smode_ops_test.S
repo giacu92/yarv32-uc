@@ -29,7 +29,8 @@
  *   7  sret in S with mstatus.TSR = 1 is illegal (to S); TSR = 0 is legal
  *      (covered by 5).
  *   8  sfence.vma and csrr satp in S with TVM = 1: illegal; with TVM = 0
- *      both work. satp keeps Bare: a write selecting Sv32 is ignored.
+ *      both work. satp keeps Bare: a write selecting Sv32 is ignored, and
+ *      ASID reads 0 (Linux must not see ASIDs the TLB does not tag; D63).
  *   9  wfi in S with TW = 1: illegal.
  *  10  sstatus is a view: writing all-ones from S sets only SIE, SPIE,
  *      SPP, SUM, MXR in mstatus; MIE/MPP untouched.
@@ -176,7 +177,7 @@ c8b: CHECK  8, a2, 2
     li      a2, 0x77
     ENTER   1, s_tvm_ok, 9, c8c    /* sfence + satp access, then ecall */
 c8c: CHECK  8, a2, 0x77            /* no S trap (the ecall goes to M) */
-    CHECK   8, a1, 0               /* satp kept Bare */
+    CHECK   8, a1, 0x123           /* Sv32 write ignored, ASID reads 0 (D63) */
 
     /* ---- 9: wfi in S with TW -> illegal ---- */
     li      t0, (1 << 21)
@@ -426,6 +427,11 @@ s_tvm_ok:
     li      t0, 0x80000123         /* Sv32: ignored while there is no MMU */
     csrw    satp, t0
     csrr    a1, satp
+    li      t0, 0x7FC00123         /* Bare, ASID all-ones: ASID reads 0 */
+    csrw    satp, t0
+    csrr    t1, satp
+    xor     a1, a1, t1             /* 0 ^ 0x123 when both rules hold */
+    csrw    satp, zero
     ecall
 s_wfi:
     wfi

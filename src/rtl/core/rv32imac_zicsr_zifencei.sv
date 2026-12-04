@@ -170,6 +170,8 @@ module rv32imac_zicsr_zifencei #(
     // Execute -> fetch redirect.
     wire                           ex_branch_valid;
     wire            [    XLEN-1:0] ex_branch_addr;
+    wire                           ex_branch_trap;
+    wire            [    XLEN-1:0] ex_branch_nt_addr;
     // Decode -> fetch predicted redirect (branch predictor). Lower priority
     // than the execute redirect (priority-merged inside fetch).
     wire                           pred_redirect_valid;
@@ -266,7 +268,10 @@ module rv32imac_zicsr_zifencei #(
     // -------------------------------------------------------------
     fetch_stage #(
         .IMEM_ADDR_W       (IMEM_ADDR_W),
-        .EXEC_REDIR_INCYCLE(EXEC_REDIR_INCYCLE)
+        .EXEC_REDIR_INCYCLE(EXEC_REDIR_INCYCLE),
+        // S-mode puts M/S delegation between the PLIC and the trap target;
+        // keep that cone off the I-side address (soc-r6s, -3.23 ns).
+        .TRAP_REDIR_INCYCLE((S_MODE_EN != 0) ? 0 : 1)
     ) fetch_stage_i (
         .clk_i            (clk_i),
         .rstn_i           (rstn_i),
@@ -274,6 +279,8 @@ module rv32imac_zicsr_zifencei #(
         .stall_i          (dec_stall),
         .branch_valid_i   (ex_branch_valid),
         .branch_addr_i    (ex_branch_addr),
+        .branch_trap_i    (ex_branch_trap),
+        .branch_nt_addr_i (ex_branch_nt_addr),
         .pred_valid_i     (pred_redirect_valid),
         .pred_addr_i      (pred_redirect_addr),
         .imem_req_o       (fe_req),
@@ -494,6 +501,8 @@ module rv32imac_zicsr_zifencei #(
         .wb_en_o             (wb_en),
         .branch_valid_o      (ex_branch_valid),
         .branch_addr_o       (ex_branch_addr),
+        .branch_trap_o       (ex_branch_trap),
+        .branch_nt_addr_o    (ex_branch_nt_addr),
         .bp_train_o          (bp_train),
         .mem_req_o           (dmem_req_o),
         .mem_rsp_i           (dmem_rsp_i),

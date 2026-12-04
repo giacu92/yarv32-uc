@@ -172,7 +172,7 @@ _start:
     csrr    t3, misa
     li      t0, ~(1 << 18)
     and     t3, t3, t0
-    EXPECT  29, t3, 0x40102105
+    EXPECT  29, t3, (1<<30)|(1<<20)|(1<<12)|(1<<8)|(1<<2)|1
 
     /* ===== all checks passed ===== */
     li      t0, 0x2000

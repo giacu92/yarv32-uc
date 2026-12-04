@@ -167,5 +167,72 @@ if os.path.exists(rom) and os.path.exists(qs):
         npass += ok; nfail += (not ok)
 else:
     print(f"{'yload_sd':15s} SKIP   build sw/bootrom first"); nskip += 1
+
+
+# yload chains (T2, linux-mmu): quicksort split into two 'YM' frames (the
+# first one with entry 0xFFFF_FFFF), so 0x600D needs both halves stored and
+# the jump taken from the second. Over the UART the loader acks each frame
+# and asks again ("YKYK"); on the SD card the chain is one stream ("KK");
+# _badcrc flips a bit in the SECOND frame: the first is acked, the second
+# fails, and the UART reloads the whole chain ("KEYKYK").
+def chain_bytes(escape=False):
+    words, w = {}, 0
+    for tok in open(qs).read().split():
+        if tok.startswith('@'):
+            w = int(tok[1:], 16)
+            continue
+        words[w] = int(tok, 16)
+        w += 1
+    lo, hi = min(words), max(words) + 1
+    data = b''.join(words.get(i, 0).to_bytes(4, 'little') for i in range(lo, hi))
+    half = (len(data) // 2) & ~3
+    paths = []
+    for k, chunk in enumerate((data[:half], data[half:])):
+        pth = os.path.join(HERE, 'img', f'chain{k}.bin')
+        open(pth, 'wb').write(chunk)
+        paths.append(pth)
+    cmd = ['python3', os.path.join(SIM, 'sw', 'bootrom', 'ychain.py'), '--entry', '0',
+           '--a1', '0x1234', '--a2', '0x5678', f'{paths[0]}@{4 * lo}',
+           f'{paths[1]}@{4 * lo + half}']
+    if escape:
+        return subprocess.run(cmd + ['--escape'], capture_output=True, text=True).stdout
+    return subprocess.run(cmd, capture_output=True).stdout
+
+
+if os.path.exists(rom) and os.path.exists(qs):
+    raw = chain_bytes()
+    esc = chain_bytes(escape=True)
+    first_len = 22 + int.from_bytes(raw[6:10], 'little') + 4
+    for name, args, sd, flip_at, want_tx in (
+            ('yload_chain', [], False, None, 'YKYK'),
+            ('yload_sd_chain', [], True, None, 'KK'),
+            ('yload_sd_chain_badcrc', [], True, first_len + 100, 'KEYKYK')):
+        env = dict(os.environ, NO_VCD='1', MAX_CYC='12000000')
+        tr = os.path.join(HERE, 'img', name + '.trace')
+        env['RTL_TRACE'] = tr
+        plus = [f'+BINIT={rom}']
+        if sd:
+            fr = bytearray(raw)
+            if flip_at is not None:
+                fr[flip_at] ^= 1
+            sdhex = os.path.join(HERE, 'img', name + '.sd.hex')
+            sd_image(bytes(fr), sdhex)
+            plus += ['+SDCARD', f'+SDINIT={sdhex}']
+        if not sd or flip_at is not None:
+            env['UART_RX'] = esc
+        cwd = os.path.join(HERE, 'img', name + '.d')
+        os.makedirs(cwd, exist_ok=True)
+        out = subprocess.run([BIN] + plus + args + GLOBAL, cwd=cwd, env=env, capture_output=True,
+                             text=True, errors='replace').stdout
+        tx = open(os.path.join(cwd, 'sim_uart_tx.txt'), errors='replace').read()
+        m = re.findall(r'^0x[0-9a-f]* x10 0x0*([0-9a-f]*)$', open(tr).read(), re.M)
+        ok = (tx.startswith(want_tx) and m and m[-1] == '600d'
+              and 'SDRAM MODEL ERROR' not in out and 'SD WARNING' not in out)
+        cyc = re.search(r'^retired \d+ instructions in (\d+) cycles', out, re.M)
+        print(f"{name:15s} {'PASS' if ok else 'FAIL'}   {cyc.group(1) if cyc else '?'} cyc"
+              f"{'' if ok else ' -- tx=' + repr(tx[:8]) + ' x10=' + (m[-1] if m else 'none')}")
+        npass += ok; nfail += (not ok)
+else:
+    print(f"{'yload_chain':15s} SKIP   build sw/bootrom first"); nskip += 1
 print(f'\n{npass} passed, {nfail} failed, {nskip} skipped')
 sys.exit(1 if nfail else 0)

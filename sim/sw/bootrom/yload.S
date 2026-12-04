@@ -1,14 +1,33 @@
-/* yload -- boot loader for the Linux SoC boot ROM (M9, M9b).
+/* yload -- boot loader for the Linux SoC boot ROM (M9, M9b, T2).
  *
- * Runs from the 2 KiB boot ROM at 0x0080_0000 (the reset vector). Loads one
- * frame, the same bytes from either source:
+ * Runs from the 2 KiB boot ROM at 0x0080_0000 (the reset vector). Loads a
+ * frame, or a chain of frames, the same bytes from either source:
  *
- *   'Y' 'L'                       magic
+ *   'Y' 'L'                       magic, single frame (M9 format)
  *   u32 load address              little-endian
  *   u32 length in bytes
  *   u32 entry point
  *   payload[length]
  *   u32 CRC-32 (IEEE 802.3, reflected, init/xorout ~0) of the payload
+ *
+ *   'Y' 'M'                       magic, chainable frame (T2, linux-mmu)
+ *   u32 load address
+ *   u32 length in bytes
+ *   u32 entry point, or 0xFFFF_FFFF = "more frames follow, do not jump"
+ *   u32 a1 at the jump            (the DTB address for OpenSBI fw_dynamic)
+ *   u32 a2 at the jump            (the fw_dynamic_info address)
+ *   payload[length]
+ *   u32 CRC-32 of the payload
+ *
+ * A chain is any number of 'YM' frames with entry 0xFFFF_FFFF and a last
+ * frame that jumps ('YM' with a real entry, or a plain 'YL'). Each frame is
+ * CRC-checked on its own and acknowledged with 'K'. On the SD card the
+ * frames are contiguous in the byte stream from sector 2048 (one CMD18 for
+ * the whole chain); over the UART the loader sends 'Y' again after each
+ * continuation 'K' and the host sends the next frame. A bad frame anywhere
+ * in an SD chain falls back to the UART, which loads the WHOLE chain again.
+ * At the jump: a0 = mhartid, a1/a2 = the last 'YM' frame's fields (0 after
+ * a 'YL' frame, which keeps the M9 nommu boot unchanged).
  *
  * Boot sources, in order (D42, 2026-11-27):
  *   1. the microSD card in SPI mode, on the axi4_lite_spi controller at
@@ -31,7 +50,9 @@
  * used: everything lives in registers.
  *
  * Register map: s0 UART, s1 CCSR, a6 SPI, a7 source (0 UART, 1 SD), s7 CRC
- * table; a5 bytes left in the current SD block, a4 card capacity (CCS).
+ * table; a5 bytes left in the current SD block, a4 card capacity (CCS);
+ * tp = 1 for a 'YM' frame, gp / sp = its a1 / a2 values (no stack is used,
+ * so sp is free).
  *
  * SD clocking. The SPI clock is clk / (2 * (CLKDIV + 1)), i.e. one SCK
  * half period = CLKDIV + 1 core clocks.
@@ -136,7 +157,19 @@ _start:
     li      t0, 'Y'
     bne     a0, t0, use_uart
     jal     ra, getc
+    j       sd_magic2
+/* Next frame of an SD chain: the stream simply continues. */
+sd_next:
+    jal     ra, getc
+    li      t0, 'Y'
+    bne     a0, t0, use_uart
+    jal     ra, getc
+sd_magic2:
+    li      tp, 0
     li      t0, 'L'
+    beq     a0, t0, got_magic
+    li      tp, 1
+    li      t0, 'M'
     beq     a0, t0, got_magic
 use_uart:
     li      t0, 1
@@ -151,7 +184,11 @@ restart:
     li      t0, 'Y'
     bne     a0, t0, 1b
     jal     ra, getc
+    li      tp, 0
     li      t0, 'L'
+    beq     a0, t0, got_magic
+    li      tp, 1
+    li      t0, 'M'
     bne     a0, t0, 1b
 got_magic:
     jal     ra, get32
@@ -160,6 +197,14 @@ got_magic:
     mv      s3, a0                 /* length */
     jal     ra, get32
     mv      s4, a0                 /* entry */
+    li      gp, 0
+    li      sp, 0
+    beqz    tp, 1f
+    jal     ra, get32
+    mv      gp, a0                 /* a1 at the jump */
+    jal     ra, get32
+    mv      sp, a0                 /* a2 at the jump */
+1:
     li      t0, 1
     sb      t0, 0(s1)              /* CACHE_BYPASS on */
     li      s5, -1                 /* crc */
@@ -199,7 +244,13 @@ got_magic:
     jal     ra, get32
     sb      zero, 0(s1)            /* CACHE_BYPASS off */
     bne     a0, s5, bad
-    beqz    a7, 9f
+    li      t0, -1
+    bne     s4, t0, 8f             /* a real entry: this frame ends the chain */
+    li      a0, 'K'                /* continuation: ack, then the next frame */
+    jal     ra, putc
+    bnez    a7, sd_next
+    j       restart
+8:  beqz    a7, 9f
     jal     ra, spi_rx             /* drain the byte sd_getc queued */
     li      a0, 0x14C              /* CMD12 (bit 8: skip the stuff byte) */
     li      a1, 0
@@ -213,7 +264,8 @@ got_magic:
      * pointer, 0 = use the kernel's built-in DTB. Without this a0 still held
      * the 'K' just transmitted, which the kernel would take as its hart ID. */
     csrr    a0, mhartid
-    li      a1, 0
+    mv      a1, gp                 /* 0 after a 'YL' frame */
+    mv      a2, sp
     jr      s4
 bad:
     li      a0, 'E'

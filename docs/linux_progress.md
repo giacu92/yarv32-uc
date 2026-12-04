@@ -1207,3 +1207,15 @@ Endpoint list (25 worst setup) has two groups, close together:
   limiter, as in soc-r5a/r6.
 The fetch -> imem address -> cache slot lookup leg is gone from the list.
 Next: T4 on the board with this bitstream.
+
+### T4 on the board (2026-12-04): PASS
+soc-r7s bitstream (S on, +0.357 ns) loaded into SRAM only
+(`programmer_cli --device GW2AR-18C --run 2`, flash untouched) on the
+board attached to the Gowin host; the T4 chain (payload + DTB + OpenSBI
+1.8.1 fw_dynamic + fw_dynamic_info, 274 963 bytes, the same 4 YM frames
+the sim boots) sent over the 115200 UART fallback with `yboot.py`
+(non-interactive, kit in `~/yarv-boot/t4/` on the host). Console:
+OpenSBI banner with `Base ISA: rv32imac`, MIDELEG 0x222, MEDELEG 0xb109,
+then `misaligned lw emulated`, `rdtime ok`, `ticks: T1 T2 T3`, `T4-OK` --
+identical to the sim. The T4 gate (OpenSBI + S payload, no MMU) is met in
+sim and on silicon. Next: T5 (Sv32 behind `SV32_EN`).

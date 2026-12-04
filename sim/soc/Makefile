@@ -3,7 +3,7 @@
 # model in place of the two BSRAMs. Reuses sim_main.cpp (built with
 # -DSOC_BUILD).
 #
-#   make            build obj_soc/Vsim_top
+#   make            build obj_soc/Vsim_top (obj_soc_<hash> with VPARAMS)
 #   make regress    run the oracle set on the SoC (images merged by mkimage.py)
 #
 # The cache sources are taken from the commit the superproject PINS for the
@@ -45,11 +45,14 @@ RTL := \
 	$(abspath ..)/spi_flash_model.sv \
 	$(abspath ..)/sd_spi_model.sv \
 	sim_soc.sv
-TOP := obj_soc/Vsim_top
-# VPARAMS: -G overrides for an A/B build, e.g. VPARAMS=-GS_MODE_EN=1. Not a
-# build dependency: `make clean` (or rm -rf obj_soc) when changing it.
+# VPARAMS: -G overrides for an A/B build, e.g. VPARAMS=-GS_MODE_EN=1. Each
+# distinct VPARAMS builds into its own obj_soc_<hash> (plain obj_soc when
+# empty), and every script target is handed that binary as SOC_BIN.
 VPARAMS ?=
-VFLAGS := --cc --exe --build --top-module sim_top -Mdir obj_soc -CFLAGS -DSOC_BUILD $(VPARAMS) \
+OBJ_SOC := obj_soc$(if $(strip $(VPARAMS)),_$(shell printf '%s' '$(strip $(VPARAMS))' | md5sum | cut -c1-8))
+TOP := $(OBJ_SOC)/Vsim_top
+export SOC_BIN := $(abspath $(TOP))
+VFLAGS := --cc --exe --build --top-module sim_top -Mdir $(OBJ_SOC) -CFLAGS -DSOC_BUILD $(VPARAMS) \
 	-Wno-WIDTH -Wno-UNUSED -Wno-UNOPTFLAT -Wno-LATCH -Wno-INITIALDLY -Wno-TIMESCALEMOD \
 	-Wno-MULTIDRIVEN -Wno-PINMISSING --public-flat-rw --trace \
 	-I$(CORE)/pkg -I$(SNAP)/src/rtl/pkg
@@ -68,7 +71,7 @@ $(TOP): $(SNAP)/.done ../sim_main.cpp sim_soc.sv ../spi_flash_model.sv ../sd_spi
 
 build: $(TOP)
 clean:
-	rm -rf obj_soc snap img linux_run linux_flash_run linux_sd_run
+	rm -rf obj_soc obj_soc_* snap img linux_run linux_*_run
 
 .PHONY: build clean
 

@@ -1390,7 +1390,10 @@ module decode_stage #(
                         dec_illegal = 1'b0;
                         exc_req     = 1'b1;
                         exc_cause   = MCAUSE_BREAKPOINT;
-                        exc_tval    = '0;
+                        // xtval = the breakpoint's own pc, as Spike writes
+                        // it (0 is also legal; the pc keeps the S co-sim
+                        // exact and costs only CSR write data).
+                        exc_tval    = src_pc;
                     end else if (funct7 == 7'b0001000 && rs2_field == 5'b00101 &&
                                  rs1_field == 5'b00000) begin  // WFI
                         // In U-mode WFI is illegal: with no S-mode the spec

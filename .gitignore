@@ -23,6 +23,7 @@ rv32imac_Zicsr_Zifencei.gprj.user
 # Verilator sim build artefacts (regenerable)
 sim/obj_dir/
 obj_dir/
+obj_dir_*/
 sim/*.vcd
 sim/*.fst
 sim/*.log
@@ -71,6 +72,7 @@ sim/cosim/amo_stress/rtl.trace
 sim/cosim/amo_stress/rtl.stdout
 sim/sw/coremark/build-*/
 sim/soc/obj_soc/
+sim/soc/obj_soc_*/
 sim/soc/snap/
 sim/soc/img/
 sim/soc/linux_run/
@@ -83,3 +85,8 @@ sim/soc/obj_fwd/sim/soc/obj*/
 sim/soc/snap*/
 sim/soc/linux_sd_run/
 sim/soc/__pycache__/
+sim/cosim/smode/build/
+sim/cosim/smode/spike.log
+sim/cosim/smode/rtl.trace
+sim/cosim/smode/rtl.stdout
+sim/soc/linux_*_run/

@@ -1054,5 +1054,25 @@ Verified:
   cause 9; `stvec_handler` delegation done only when the test defines one,
   so S-less cores never touch stvec/medeleg.
 
-Still open for T3 acceptance: Spike co-sim of an S program, PnR of
+nommu Linux on the S_MODE_EN=1 SoC model: boots to the shell (`Run /bin/sh` 51.27 M cyc, first prompt 73.15 M cyc), so S being present does not disturb the shipping M-mode kernel.
+
+Still open for T3 acceptance: PnR of
 `S_MODE_EN=1` (soc-r5).
+
+### T3: Spike co-sim of an S program (`sim/cosim/smode`)
+`make -C sim/cosim/smode cosim`: M delegates illegal / breakpoint /
+ecall-U and SSI, mrets to S; S does an sscratch round trip, an illegal
+`csrr mstatus`, an `ebreak`, takes an SSIP interrupt, srets to U; U does an
+ecall and an illegal `csrr sstatus` (both delegated), then jumps to an
+unmapped address, an access fault that lands in M. Every handler reads
+cause/epc/tval/sstatus into registers, so the diff checks them against Spike
+`--priv=msu`. **PASS, 94 retires**, the interrupt taken at the same
+instruction boundary as Spike.
+
+| # | Decision | Why |
+|---|---|---|
+| D60 | `ebreak` writes its own pc to xtval (was 0) | Spike does; both are legal, and matching keeps the co-sim exact. Data-only change to the CSR write, cycle-identical. |
+| D61 | Both sim Makefiles build each distinct `VPARAMS` into its own `obj_dir_<hash>` / `obj_soc_<hash>` | An S/no-S A/B used to need a manual clean, and a forgotten one runs a stale model silently |
+
+Re-verified after D60: quicksort / ecall cosims PASS, `make regress` 21/21
+and `make compliance` 73+4 / 77+6 with S off / on.

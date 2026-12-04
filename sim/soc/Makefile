@@ -36,6 +36,7 @@ RTL := \
 	$(CORE)/core/branch_predictor.sv \
 	$(CORE)/core/execute_stage.sv \
 	$(CORE)/core/rv32imac_zicsr_zifencei.sv \
+	$(CORE)/core/mmu.sv \
 	$(CORE)/utils/dport_32to64.sv \
 	$(SNAP)/src/rtl/native_ram.sv \
 	$(SNAP)/src/rtl/cache_cntrl.sv \
@@ -82,7 +83,8 @@ regress: $(TOP)
 	SOC_PLUSARGS="$(SOC_PLUSARGS) +SDRAM_CLK0" python3 regress.py
 .PHONY: regress
 compliance: $(TOP)
-	S_MODE=$(if $(findstring S_MODE_EN=1,$(VPARAMS)),1,0) python3 compliance.py
+	S_MODE=$(if $(findstring S_MODE_EN=1,$(VPARAMS)),1,0) \
+	SV32=$(if $(findstring SV32_EN=1,$(VPARAMS)),1,0) python3 compliance.py
 .PHONY: compliance
 
 # Boot the nommu kernel to the BusyBox shell (M10). Pass = the shell echoes

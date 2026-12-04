@@ -1219,3 +1219,76 @@ OpenSBI banner with `Base ISA: rv32imac`, MIDELEG 0x222, MEDELEG 0xb109,
 then `misaligned lw emulated`, `rdtime ok`, `ticks: T1 T2 T3`, `T4-OK` --
 identical to the sim. The T4 gate (OpenSBI + S payload, no MMU) is met in
 sim and on silicon. Next: T5 (Sv32 behind `SV32_EN`).
+
+### T5 (2026-12-04): Sv32 behind `SV32_EN` -- sim green, NOT PnR'd
+New `src/rtl/core/mmu.sv`, instantiated by the CPU top only when
+`SV32_EN = 1` (package default 0; sim A/B with `-GS_MODE_EN=1 -GSV32_EN=1`;
+`ITLB_N` / `DTLB_N` = 4 in `rv32_pkg`). With `SV32_EN = 0` the core is
+cycle-identical to bddf6d4: BSRAM regress cycle columns diffed equal against
+a HEAD build, S off and S on.
+
+Decisions:
+- **D64 The MMU sits at the CPU's ports, not inside the stages.** It owns
+  the D-mem, peri and I-mem ports between the core and the memories /
+  caches. With translation off (M-mode without MPRV, or satp Bare) every
+  port is a wire, gated only by "the MMU has nothing of its own in flight",
+  so the M-mode fast paths (live D-mem load launch, in-cycle fetch launch)
+  are unchanged.
+- **D65 Translated D accesses always take the captured launch.**
+  `d_xlate_o` turns execute's live load launch and its peri split off, so
+  the request reaching the DTLB comes from flops. Cycle L: DTLB lookup on
+  that request, result (PA or fault) registered. Cycle L+1: a fault comes
+  back in place of `wready`, a good translation is accepted into a one-entry
+  output buffer that drives the D-mem or the peri bridge by PA bit 28. So
+  permission is known before a posted store retires: store page faults are
+  precise, and no regfile-derived value reaches a TLB compare and a memory
+  address in one cycle. Cost: one cycle per translated access (the price of
+  the M-mode live load, which is still there in M).
+- **D66 I side: a one-entry stage register in front of the ITLB.** Fetch's
+  in-cycle launch ends at that flop; the PA goes to the I-mem / I-cache next
+  cycle. A fetch fault is injected as a response, in order, once every older
+  I response has been delivered. Fetch's own `IMEM_ADDR_W` range check is
+  off while translating (it would check the VA); the MMU checks the PA.
+- **D67 Walker: shared, two levels, through the D port** (coherent with
+  stores through the D-cache). D side has priority over I. **Svade**: A = 0,
+  or a store to D = 0, page-faults; the hardware never writes a PTE (Linux
+  sets A/D itself when the CPU lacks Svadu). A store that hits a TLB entry
+  with D = 0 re-walks, so software setting D needs no sfence. A leaf PPN
+  above 4 GiB or a PTE address in the peripheral window is an access fault.
+- **D68 TLBs: fully associative, round robin, 4 KiB + 4 MiB pages, no
+  ASID** (satp.ASID reads 0, D63), overlapping entries invalidated on fill.
+  `sfence.vma` and a satp write flush both TLBs and refetch from the next
+  instruction; a walk in flight at a flush does not fill.
+- **D69 Spanning fetch fault**: a 32-bit instruction whose upper half faults
+  traps with epc = the instruction's start (`hold_pc_q`) and tval = the
+  faulting page, as the spec (and Spike) require.
+
+New oracle `sim/sw/isa/sv32_ops` (16 checks: walk, megapage, R/W/X/U,
+SUM, MXR, Svade A and D, misaligned megapage, W without R, PPN above 4 GiB
+access fault, sfence.vma remap, MPRV, U code with delegated ecall, spanning
+fetch fault). Self-skips (0x600D + 0x5EED at 0x2008) without misa.S or when
+satp.MODE does not stick. New co-sim `sim/cosim/sv32` runs the same image
+against Spike --priv=msu: **PASS, 6933 retires**. Two test-side fixes the
+co-sim forced, both Harvard/ASID artefacts, not RTL bugs: the MXR load goes
+to x0 (it reads a code word through the D side), and check 1 writes MODE
+only (Spike implements ASID). Two test bugs found on the way: linker
+relaxation had moved the `.org 0xFFE` spanning half to 0xFFC
+(`.option norelax`), and an unaligned `xfunc`.
+Compliance env: `DRAM_BASE` is 0 (our images link at 0); with that
+`rv32si-dirty` passes under SV32 and stays an XFAIL without it.
+
+Verified on this tree:
+- BSRAM regress 22/22 in all three configs (S off, S on, S + SV32);
+  quicksort 48510 in all; sv32_ops 11773 cycles (SV32).
+- BSRAM compliance 73+4 / 77+6 / 78+5 xfail.
+- SoC regress 29 / 1 skipped both SDRAM phases (S on, S + SV32; sv32_ops
+  32769 cycles on the SoC); SoC compliance 75+2 / 80+3 / 81+2.
+- Co-sims quicksort / ecall / smode / amo_stress / coremark / sv32 PASS.
+- Mutation check, sv32_ops against 13 single-line RTL mutants (SUM / MXR
+  ignored, A or D not checked, megapage alignment, W without R, PPN above
+  4 GiB, no TLB flush, S fetching a U page, store without W, U touching an
+  S page, no re-walk on a D = 0 hit, spanning-fault epc): **13/13 caught.**
+  The first pass missed two -- check 3's read-only page had D = 0 and check
+  11's W-only PTE was not a leaf, so other rules faulted them first; the
+  PTEs now isolate the rule each check is named for (R A D read-only page,
+  W X A D leaf without R, checked with a store).

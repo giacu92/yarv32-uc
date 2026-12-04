@@ -81,7 +81,12 @@ module rv32imac_zicsr_zifencei #(
     parameter int LSU_LIVE_LOAD = 1,
     // Supervisor mode (rv32_pkg::S_MODE_EN, plan T3). Forwarded to the CSR
     // file, the trap unit and decode.
-    parameter int S_MODE_EN = 0
+    parameter int S_MODE_EN = 0,
+    // Sv32 MMU (rv32_pkg::SV32_EN, plan T5; needs S_MODE_EN). 0 = no mmu.sv,
+    // the ports are wires and the core is cycle-identical to the S core.
+    parameter int SV32_EN = 0,
+    parameter int ITLB_N = 4,
+    parameter int DTLB_N = 4
 ) (
     input wire clk_i,
     input wire rstn_i,
@@ -151,6 +156,14 @@ module rv32imac_zicsr_zifencei #(
     // LSU native peri side -> the peri bridge -> axi_peri.
     mem_req_t                      peri_req;
     mem_rsp_t                      peri_rsp;
+    // Execute's two LSU ports, before the MMU (wires without SV32_EN).
+    mem_req_t                      ex_dreq;
+    mem_rsp_t                      ex_drsp;
+    mem_req_t                      ex_preq;
+    mem_rsp_t                      ex_prsp;
+    wire                           ex_mem_amo, ex_mem_atomic, tlb_flush;
+    wire                           mmu_d_xlate, mmu_dfault, mmu_dfault_pf;
+    wire                           fe_mmu_fault, fe_mmu_fault_pf, fe_fault_pf, fe_xlate;
 
     // F/D pipeline-register taps, consumed by the decode stage below.
     wire            [    XLEN-1:0] fe_pc;
@@ -285,6 +298,10 @@ module rv32imac_zicsr_zifencei #(
         .pred_addr_i      (pred_redirect_addr),
         .imem_req_o       (fe_req),
         .imem_rsp_i       (fe_rsp),
+        .imem_fault_i     (fe_mmu_fault),
+        .imem_fault_pf_i  (fe_mmu_fault_pf),
+        .xlate_i          (fe_xlate),
+        .fe_fault_pf_o    (fe_fault_pf),
         .bp_push_o        (bp_push_req),
         .bp_push_i        (bp_push_rsp),
         .fe_instr_o       (fe_instr),
@@ -340,10 +357,12 @@ module rv32imac_zicsr_zifencei #(
     // Current privilege (PRIV_*) and its trap-unit update.
     wire priv_we;
     wire [1:0] priv, priv_d;
+    wire [XLEN-1:0] csr_satp;
     wire wfi_wake;  // WFI resume: mip & mie, not gated by mstatus.MIE
 
     csr_regfile #(
-        .S_MODE_EN(S_MODE_EN)
+        .S_MODE_EN(S_MODE_EN),
+        .SV32_EN  (SV32_EN)
     ) u_csr_regfile (
         .clk_i         (clk_i),
         .rstn_i        (rstn_i),
@@ -384,7 +403,8 @@ module rv32imac_zicsr_zifencei #(
         .instr_retire_i(ex_commit),
         .priv_we_i     (priv_we),
         .priv_d_i      (priv_d),
-        .priv_o        (priv)
+        .priv_o        (priv),
+        .satp_o        (csr_satp)
     );
 
     // Trap unit (combinational peer of the execute stage): consumes the
@@ -447,6 +467,7 @@ module rv32imac_zicsr_zifencei #(
         .fe_pc_i              (fe_pc),
         .fe_valid_i           (fe_valid),
         .fe_fault_i           (fe_fault),
+        .fe_fault_pf_i        (fe_fault_pf),
         .fe_pred_lo_i         (fe_pred_lo),
         .fe_pred_hi_i         (fe_pred_hi),
         .fe_ghr_i             (fe_ghr),
@@ -485,7 +506,8 @@ module rv32imac_zicsr_zifencei #(
 
     execute_stage #(
         .MUL_SHARED_DSP(MUL_SHARED_DSP),
-        .LSU_LIVE_LOAD (LSU_LIVE_LOAD)
+        .LSU_LIVE_LOAD (LSU_LIVE_LOAD),
+        .SV32_EN       (SV32_EN)
     ) u_execute (
         .clk_i               (clk_i),
         .rstn_i              (rstn_i),
@@ -504,10 +526,16 @@ module rv32imac_zicsr_zifencei #(
         .branch_trap_o       (ex_branch_trap),
         .branch_nt_addr_o    (ex_branch_nt_addr),
         .bp_train_o          (bp_train),
-        .mem_req_o           (dmem_req_o),
-        .mem_rsp_i           (dmem_rsp_i),
-        .peri_req_o          (peri_req),
-        .peri_rsp_i          (peri_rsp),
+        .mem_req_o           (ex_dreq),
+        .mem_rsp_i           (ex_drsp),
+        .peri_req_o          (ex_preq),
+        .peri_rsp_i          (ex_prsp),
+        .d_xlate_i           (mmu_d_xlate),
+        .mmu_fault_i         (mmu_dfault),
+        .mmu_fault_pf_i      (mmu_dfault_pf),
+        .mem_amo_o           (ex_mem_amo),
+        .mem_atomic_o        (ex_mem_atomic),
+        .tlb_flush_o         (tlb_flush),
         // Trap machinery: execute "exception logic" emits the triggers +
         // cause/tval/pc, imports the pending interrupt + its resolved cause
         // + the resolved redirect (from the trap unit). int_pending /
@@ -558,8 +586,56 @@ module rv32imac_zicsr_zifencei #(
     // Aggregate stall tap for the board / sim (functional only).
     //assign dbg_stall_o = dec_stall | ex_stall;
 
-    assign imem_req_o = fe_req;
-    assign fe_rsp     = imem_rsp_i;
+    // -------------------------------------------------------------
+    // Sv32 MMU at the memory ports (SV32_EN), else wires.
+    // -------------------------------------------------------------
+    if (SV32_EN != 0) begin : g_mmu
+        mmu #(
+            .IMEM_ADDR_W(IMEM_ADDR_W),
+            .ITLB_N(ITLB_N),
+            .DTLB_N(DTLB_N)
+        ) u_mmu (
+            .clk_i        (clk_i),
+            .rstn_i       (rstn_i),
+            .priv_i       (priv),
+            .mstatus_i    (csr_mstatus),
+            .satp_i       (csr_satp),
+            .flush_i      (tlb_flush),
+            .c_dreq_i     (ex_dreq),
+            .c_drsp_o     (ex_drsp),
+            .c_amo_i      (ex_mem_amo),
+            .c_atomic_i   (ex_mem_atomic),
+            .c_dfault_o   (mmu_dfault),
+            .c_dfault_pf_o(mmu_dfault_pf),
+            .d_xlate_o    (mmu_d_xlate),
+            .c_preq_i     (ex_preq),
+            .c_prsp_o     (ex_prsp),
+            .m_dreq_o     (dmem_req_o),
+            .m_drsp_i     (dmem_rsp_i),
+            .m_preq_o     (peri_req),
+            .m_prsp_i     (peri_rsp),
+            .c_ireq_i     (fe_req),
+            .c_irsp_o     (fe_rsp),
+            .c_ifault_o   (fe_mmu_fault),
+            .c_ifault_pf_o(fe_mmu_fault_pf),
+            .i_xlate_o    (fe_xlate),
+            .m_ireq_o     (imem_req_o),
+            .m_irsp_i     (imem_rsp_i)
+        );
+    end else begin : g_no_mmu
+        assign imem_req_o      = fe_req;
+        assign fe_rsp          = imem_rsp_i;
+        assign fe_mmu_fault    = 1'b0;
+        assign fe_mmu_fault_pf = 1'b0;
+        assign fe_xlate        = 1'b0;
+        assign dmem_req_o      = ex_dreq;
+        assign ex_drsp         = dmem_rsp_i;
+        assign peri_req        = ex_preq;
+        assign ex_prsp         = peri_rsp;
+        assign mmu_d_xlate     = 1'b0;
+        assign mmu_dfault      = 1'b0;
+        assign mmu_dfault_pf   = 1'b0;
+    end
 
 endmodule
 

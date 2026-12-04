@@ -45,7 +45,9 @@ module csr_regfile #(
     // Supervisor mode (rv32_pkg::S_MODE_EN, plan T3). 0 = M + minimal U,
     // identical to linux-soc; 1 adds S: the S CSRs, medeleg/mideleg,
     // m/scounteren, a 2-bit privilege, the S trap-write bundle.
-    parameter int S_MODE_EN = 0
+    parameter int S_MODE_EN = 0,
+    // Sv32 (rv32_pkg::SV32_EN, plan T5): satp.MODE becomes writable.
+    parameter int SV32_EN = 0
 ) (
     input wire clk_i,
     input wire rstn_i,
@@ -135,7 +137,9 @@ module csr_regfile #(
     // Written by the trap unit on trap entry and on mret / sret. Resets to M.
     input  wire       priv_we_i,
     input  wire [1:0] priv_d_i,
-    output wire [1:0] priv_o
+    output wire [1:0] priv_o,
+    // satp, for the MMU (SV32_EN).
+    output wire [XLEN-1:0] satp_o
 );
     // Index map: implemented CSRs packed into a 9-entry array. The case
     // statements below translate the 12-bit CSR address to/from this index.
@@ -401,8 +405,9 @@ module csr_regfile #(
                 // Linux writes all-ones and enables its ASID allocator if
                 // any bit sticks, after which it stops flushing on context
                 // switch -- wrong for a TLB that does not tag by ASID.
-                if (csr_wren_i && (csr_addr_i == CSR_ADDR_SATP) && !csr_data_i[31])
-                    satp_q <= {10'b0, csr_data_i[21:0]};
+                // With SV32_EN, MODE = Sv32 is accepted (ASID still not stored).
+                if (csr_wren_i && (csr_addr_i == CSR_ADDR_SATP) && (SV32_EN != 0 || !csr_data_i[31]))
+                    satp_q <= {(SV32_EN != 0) && csr_data_i[31], 9'b0, csr_data_i[21:0]};
             end
 
             // --- mcycle / minstret RMW (overrides the increment above). ---
@@ -438,6 +443,7 @@ module csr_regfile #(
     assign mip_o        = mip_rd;
     assign mie_o        = regs[2];
     assign priv_o       = priv_q;
+    assign satp_o       = satp_q;
     assign stvec_o      = S_MODE_EN ? stvec_q : '0;
     assign sepc_o       = S_MODE_EN ? sepc_q : '0;
     assign medeleg_o    = S_MODE_EN ? medeleg_q : '0;

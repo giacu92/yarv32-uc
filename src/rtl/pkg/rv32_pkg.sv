@@ -123,6 +123,16 @@ package rv32_pkg;
     // -GS_MODE_EN=1.
     localparam int unsigned S_MODE_EN = 0;
 
+    // Sv32 translation (linux-mmu, plan T5 = M12). Needs S_MODE_EN = 1.
+    // 1 = mmu.sv at the CPU ports (ITLB/DTLB + walker), satp.MODE writable,
+    // sfence.vma flushes the TLBs and refetches, page faults 12/13/15. 0 =
+    // satp Bare only and sfence.vma a nop, cycle-identical to the S core.
+    // Sim A/B with -GSV32_EN=1 (together with -GS_MODE_EN=1).
+    localparam int unsigned SV32_EN = 0;
+    // TLB sizes (entries, power of two). Set by PnR, not by hit rate (D50).
+    localparam int unsigned ITLB_N = 4;
+    localparam int unsigned DTLB_N = 4;
+
     // Zilx (custom indexed loads under the standard AMO major opcode). 1 on
     // `main`, where firmware may use it; 0 on the Linux branch (`linux-soc`),
     // where no toolchain emits it and the opcode belongs to the A extension.
@@ -573,7 +583,7 @@ package rv32_pkg;
     // System-op kind (OPC_SYSTEM funct3=0 + OPC_MISC_MEM fence/fence.i).
     // Rides the D/E register so execute can pick the trap-entry / return /
     // halt / nop behaviour. SYS_NONE = not a system op.
-    typedef enum logic [2:0] {
+    typedef enum logic [3:0] {
         SYS_NONE,
         SYS_ECALL,
         SYS_EBREAK,
@@ -581,7 +591,8 @@ package rv32_pkg;
         SYS_WFI,
         SYS_FENCE,
         SYS_FENCE_I,
-        SYS_SRET     // S_MODE_EN only; sfence.vma decodes as SYS_FENCE (a nop)
+        SYS_SRET,        // S_MODE_EN only
+        SYS_SFENCE_VMA   // S_MODE_EN only; a nop unless SV32_EN
     } sys_op_t;
 
     // mcause exception / interrupt codes (mcause[31]=1 -> interrupt).
@@ -593,6 +604,9 @@ package rv32_pkg;
     localparam logic [XLEN-1:0] MCAUSE_LAD_ACC = 32'h0000_0005;  // load access fault
     localparam logic [XLEN-1:0] MCAUSE_SAD_MIS = 32'h0000_0006;  // store/AMO addr misaligned
     localparam logic [XLEN-1:0] MCAUSE_SAD_ACC = 32'h0000_0007;  // store/AMO access fault
+    localparam logic [XLEN-1:0] MCAUSE_INSTR_PF = 32'h0000_000C;  // instruction page fault (12)
+    localparam logic [XLEN-1:0] MCAUSE_LAD_PF = 32'h0000_000D;  // load page fault (13)
+    localparam logic [XLEN-1:0] MCAUSE_SAD_PF = 32'h0000_000F;  // store/AMO page fault (15)
     localparam logic [XLEN-1:0] MCAUSE_ECALL_M = 32'h0000_000B;  // env call from M-mode (11)
     localparam logic [XLEN-1:0] MCAUSE_ECALL_U = 32'h0000_0008;  // env call from U-mode (8)
     localparam logic [XLEN-1:0] MCAUSE_ECALL_S = 32'h0000_0009;  // env call from S-mode (9)

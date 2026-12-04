@@ -83,7 +83,10 @@ module execute_stage #(
     //       or the trap path. The safe fallback.
     // Stores capture either way: a posted store retires on its own launch, so
     // "did it launch" would otherwise reach stall_o (see the fork below).
-    parameter int unsigned LSU_LIVE_LOAD  = 1
+    parameter int unsigned LSU_LIVE_LOAD  = 1,
+    // Sv32 (rv32_pkg::SV32_EN, plan T5): sfence.vma and satp writes flush the
+    // TLBs and refetch; mmu.sv faults trap as page/access faults.
+    parameter int unsigned SV32_EN        = 0
 ) (
     input wire clk_i,
     input wire rstn_i,
@@ -189,7 +192,18 @@ module execute_stage #(
     // "dirty D-lines written back and I-cache invalidated"; with the BSRAM
     // memories the CPU top ties it to 1 (the flush + refetch is still done).
     output wire fencei_req_o,
-    input  wire fencei_ack_i
+    input  wire fencei_ack_i,
+
+    // MMU (SV32_EN; tie the inputs 0 otherwise). d_xlate_i: D translation is
+    // on -- no live load launch and no peri split, every access goes through
+    // the captured launch to the D port and the MMU routes it by PA.
+    // mmu_fault_i comes in place of wready on the captured launch.
+    input  wire d_xlate_i,
+    input  wire mmu_fault_i,
+    input  wire mmu_fault_pf_i,
+    output wire mem_amo_o,     // the D request is an AMO (store-type permission)
+    output wire mem_atomic_o,  // LR/SC/AMO (access fault on a peri PA)
+    output wire tlb_flush_o    // sfence.vma retires / satp written
 );
 
     // =================================================================
@@ -456,7 +470,7 @@ module execute_stage #(
     //           that produced the outstanding access was latched a cycle or
     //           more ago; the flop is the only sound source (see the load
     //           byte select below).
-    wire                       is_peri_live = lsu_ea[PERI_ADDR_BIT];
+    wire                       is_peri_live = lsu_ea[PERI_ADDR_BIT] & ~d_xlate_i;
     wire                       is_peri_rsp = mem_is_peri_q;
 
     // Effective LSU response for the wait / response phase. Selected from the
@@ -504,8 +518,11 @@ module execute_stage #(
     // The sync trap for a misaligned access. de_i is held through whichever
     // state it fires from by stall_o, so mem_write (load vs store cause) and
     // the retire gating still read the right op.
-    wire misaligned_trap = de_i.valid & ((LSU_LIVE_LOAD != 0) ? (ex_state_q == EX_MEM_TRAP) :
-                                         ((ex_state_q == EX_MEM_LAUNCH) & mem_misaligned_q));
+    // mmu_flt_q: this EX_MEM_TRAP visit is an MMU fault (SV32_EN), raised
+    // from the captured launch; it reuses the misaligned trap's path.
+    logic mmu_flt_q, mmu_pf_q;
+    wire misaligned_trap = de_i.valid & (((LSU_LIVE_LOAD != 0) | mmu_flt_q) ?
+        (ex_state_q == EX_MEM_TRAP) : ((ex_state_q == EX_MEM_LAUNCH) & mem_misaligned_q));
 
     // An aligned pending request forks, and the fork is chosen so that only
     // ONE case drives the bus live: an aligned D-mem LOAD.
@@ -542,7 +559,7 @@ module execute_stage #(
     // (CoreMark: 62778 loads vs 17815 stores).
     // LSU_LIVE_LOAD=0 collapses the fork: nothing launches live, everything
     // captures, and this is the pre-2026-09-01 LSU.
-    wire dmem_load_drive = (LSU_LIVE_LOAD != 0) &
+    wire dmem_load_drive = (LSU_LIVE_LOAD != 0) & ~d_xlate_i &
         mem_req_pending & ~mem_misaligned_live & ~is_peri_live & rd_phase;
     wire mem_capture = mem_req_pending & ~dmem_load_drive & ~mem_misaligned_launch;
     wire mem_launch_state = (ex_state_q == EX_MEM_LAUNCH);
@@ -561,6 +578,7 @@ module execute_stage #(
     // is a flop, so this stays flop-derived.
     wire sc_skip = mem_launch_state & de_i.is_sc & sc_fail_q;
     wire captured_drive = mem_launch_state & de_i.valid & ~misaligned_trap & ~sc_skip;
+    wire mmu_fault_hit = (SV32_EN != 0) & captured_drive & mmu_fault_i;
     // The captured D-mem launch carries STORES only when LSU_LIVE_LOAD=1 (an
     // aligned D-mem load goes live and never reaches this state); it carries
     // BOTH directions when LSU_LIVE_LOAD=0. So the write enable must come from
@@ -630,6 +648,17 @@ module execute_stage #(
     assign fencei_start = de_i.valid & is_fencei_op &
         (ex_state_q == EX_IDLE) & ~freeze & ~trap_redirect_req;
     wire fencei_done = (ex_state_q == EX_FENCEI) & de_i.valid & fencei_ack_i;
+
+    // SV32_EN: sfence.vma, and a write to satp, flush both TLBs and refetch
+    // from pc_link, so no instruction fetched under the old translation runs
+    // after them (Linux's relocate_enable_mmu relies on the next fetch after
+    // satp + sfence.vma faulting to stvec). Both retire in one cycle (the
+    // CSR write retires in EX_CSR_WAIT); the redirect needs no address of
+    // its own, pc_link is what branch_nt_addr already carries for them.
+    wire sfence_done = (SV32_EN != 0) & de_i.valid & (de_i.sys_op == SYS_SFENCE_VMA) &
+        (ex_state_q == EX_IDLE) & ~freeze & ~trap_redirect_req;
+    assign mem_amo_o    = de_i.is_amo;
+    assign mem_atomic_o = is_atomic;
     assign fencei_req_o = (ex_state_q == EX_FENCEI);
 
     assign
@@ -668,6 +697,9 @@ module execute_stage #(
             if (misaligned_trap)
                 ex_state_d = EX_IDLE;
             else if (sc_skip) ex_state_d = EX_IDLE;  // failed SC retires undriven
+            // MMU fault (in place of wready): trap from EX_MEM_TRAP next cycle,
+            // off flops, exactly as a misaligned access does.
+            else if (mmu_fault_hit) ex_state_d = EX_MEM_TRAP;
             else if (captured_hs) ex_state_d = rd_phase ? EX_MEM_WAIT : EX_IDLE;
             EX_MEM_TRAP: ex_state_d = EX_IDLE;  // trap raised this cycle
             EX_DIV_BUSY: if (alu_result_valid) ex_state_d = EX_IDLE;
@@ -775,6 +807,8 @@ module execute_stage #(
     // live mem_misaligned) selects, so an exception in EX_IDLE — where
     // mem_addr_q is stale — reads its own cause/tval.
     wire [XLEN-1:0] sync_cause = !misaligned_trap ? de_i.exception_cause :
+        mmu_flt_q ? (mmu_pf_q ? (de_i.mem_write ? MCAUSE_SAD_PF : MCAUSE_LAD_PF) :
+                     (de_i.mem_write ? MCAUSE_SAD_ACC : MCAUSE_LAD_ACC)) :
         mem_bad_is_access ? (de_i.mem_write ? MCAUSE_SAD_ACC : MCAUSE_LAD_ACC) :
         (de_i.mem_write ? MCAUSE_SAD_MIS : MCAUSE_LAD_MIS);
     wire [XLEN-1:0] sync_tval = misaligned_trap ? mem_addr_q : de_i.exception_tval;
@@ -956,6 +990,21 @@ module execute_stage #(
     assign csr_wdata_o = csr_new;
     assign csr_wren_o  = csr_we;
 
+    wire satp_written = (SV32_EN != 0) & csr_we & (de_i.csr_addr == CSR_ADDR_SATP);
+    wire xlate_fence = sfence_done | satp_written;
+    assign tlb_flush_o = xlate_fence;
+
+    // MMU fault: registered for the one EX_MEM_TRAP cycle that raises it.
+    always_ff @(posedge clk_i) begin
+        if (!rstn_i) begin
+            mmu_flt_q <= 1'b0;
+            mmu_pf_q  <= 1'b0;
+        end else begin
+            mmu_flt_q <= mmu_fault_hit;
+            mmu_pf_q  <= mmu_fault_pf_i;
+        end
+    end
+
     // =================================================================
     // Memory interface (LSU). The effective address (Zilx indexed or
     // base+offset) is the ALU result. A store's data is pre-shifted into
@@ -1000,7 +1049,7 @@ module execute_stage #(
             mem_addr_q    <= lsu_ea;
             mem_wdata_q   <= store_wdata;
             mem_wstrb_q   <= store_wstrb;
-            mem_is_peri_q <= lsu_ea[PERI_ADDR_BIT];
+            mem_is_peri_q <= is_peri_live;
         end else if (amo_capture) begin
             // AMO store phase: same word, full strobes, the new value.
             mem_wdata_q <= amo_new;
@@ -1336,7 +1385,7 @@ module execute_stage #(
     // fence.i adds a third source: its retire redirects to pc_link. It needs
     // no new address -- a fence.i has branch_type BR_NONE, so branch_taken is
     // 0 and the existing mux already yields pc_link.
-    assign branch_valid_o   = mispredict | trap_redirect_req | fencei_done;
+    assign branch_valid_o   = mispredict | trap_redirect_req | fencei_done | xlate_fence;
     assign branch_nt_addr_o = branch_taken ? branch_target : pc_link;
     assign branch_addr_o    = trap_redirect_req ? trap_redirect_addr_i : branch_nt_addr_o;
     assign branch_trap_o    = trap_redirect_req;

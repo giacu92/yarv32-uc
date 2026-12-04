@@ -43,6 +43,14 @@
 
 #include "encoding.h"
 
+// This environment links code at 0 and data at 0x2000 (Harvard images; the
+// SoC aliases 0 onto SDRAM too), not at upstream's 0x8000_0000. The only
+// test that uses DRAM_BASE, rv32si-dirty, builds an identity megapage from
+// it (PPN = DRAM_BASE / 4 KiB) and addresses its data as `sym - DRAM_BASE`,
+// so with 0x8000_0000 its VAs land in a page-table slot it never filled.
+#undef DRAM_BASE
+#define DRAM_BASE 0
+
 //-----------------------------------------------------------------------
 // Begin Macro
 //-----------------------------------------------------------------------

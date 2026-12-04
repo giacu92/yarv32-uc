@@ -251,6 +251,13 @@ module fetch_stage #(
     // Native 64-bit instruction-memory interface (read-only).
     output ifetch_req_t imem_req_o,
     input  ifetch_rsp_t imem_rsp_i,
+    // With rvalid: the response is a translation fault (mmu.sv, SV32_EN),
+    // not data. Pushed as one fault entry, like an out-of-range response.
+    input  wire         imem_fault_i,
+    input  wire         imem_fault_pf_i,  // page fault (else access fault)
+    // Fetch is translated (mmu.sv): the IMEM_ADDR_W range check is the MMU's,
+    // on the physical address; a virtual pc here may be anywhere.
+    input  wire         xlate_i,
 
     // Push-time branch-predictor lookup. Fetch presents the PC stamp of each
     // word it is about to push; the predictor answers with a direction bit for
@@ -286,6 +293,7 @@ module fetch_stage #(
     output wire [    XLEN-1:0] fe_next_pc_o,       // buffer[head+1] PC
     output wire                fe_next_valid_o,    // count >= 2
     output wire                fe_next_fault_o,    // buffer[head+1] fault flag
+    output wire                fe_fault_pf_o,      // head fault is a page fault
     // head+1's high-half prediction + GHR snapshot. The same-cycle target
     // stitch re-stashes head+1's upper half into decode's hold buffer, so the
     // prediction for that halfword has to travel with it.
@@ -316,6 +324,7 @@ module fetch_stage #(
     logic [    XLEN-1:0] buf_instr_q  [BUF_DEPTH];
     logic [    XLEN-1:0] buf_pc_q     [BUF_DEPTH];
     logic                buf_fault_q  [BUF_DEPTH];
+    logic                buf_pf_q     [BUF_DEPTH];  // fault entry: page fault
     // Push-time prediction, carried per entry: one direction bit per halfword
     // slot + the GHR snapshot they were read with. 9 bits x 8 entries = 72
     // flops. Unused (and pruned, along with the predictor's push read port)
@@ -336,7 +345,7 @@ module fetch_stage #(
     // Written as a constant shift rather than a part-select so IMEM_ADDR_W =
     // XLEN (no fault boundary: the Linux SoC, where 0x8000_0000 aliases SDRAM)
     // is legal and reduces to 0. For IMEM_ADDR_W < XLEN it is the same wires.
-    wire pc_fault = |(pc_q >> IMEM_ADDR_W);
+    wire pc_fault = (|(pc_q >> IMEM_ADDR_W)) && !xlate_i;
 
     // Read response accepted this cycle.
     wire rsp_cap = imem_rsp_i.rvalid && imem_req_o.rready;
@@ -455,7 +464,7 @@ module fetch_stage #(
     // decodes IMEM_ADDR_W bits, so its answer is an alias of real
     // instructions: drop it and push one fault entry stamped with the exact
     // faulting PC instead. req_pc_q is a flop, so this check costs nothing.
-    wire rsp_fault = |(req_pc_q >> IMEM_ADDR_W);  // see pc_fault
+    wire rsp_fault = ((|(req_pc_q >> IMEM_ADDR_W)) && !xlate_i) || imem_fault_i;  // see pc_fault
     wire do_rsp_data = do_rsp && !rsp_fault;  // push instruction words
     wire do_rsp_fault = do_rsp && rsp_fault;  // push one fault entry
     wire rsp_two = ~req_pc_q[2];  // target in low half -> push both words
@@ -620,6 +629,7 @@ module fetch_stage #(
                 buf_instr_q[tail_q]   <= push0_word;
                 buf_pc_q[tail_q]      <= push0_pc;
                 buf_fault_q[tail_q]   <= push0_fault;
+                buf_pf_q[tail_q]      <= do_rsp && imem_fault_i && imem_fault_pf_i;
                 buf_pred_lo_q[tail_q] <= bp_push_i.pred0_lo;
                 buf_pred_hi_q[tail_q] <= bp_push_i.pred0_hi;
                 buf_ghr_q[tail_q]     <= bp_push_i.ghr;
@@ -628,6 +638,7 @@ module fetch_stage #(
                 buf_instr_q[tail_q+3'd1]   <= push1_word;
                 buf_pc_q[tail_q+3'd1]      <= push1_pc;
                 buf_fault_q[tail_q+3'd1]   <= push1_fault;
+                buf_pf_q[tail_q+3'd1]      <= 1'b0;
                 buf_pred_lo_q[tail_q+3'd1] <= bp_push_i.pred1_lo;
                 buf_pred_hi_q[tail_q+3'd1] <= bp_push_i.pred1_hi;
                 buf_ghr_q[tail_q+3'd1]     <= bp_push_i.ghr;
@@ -707,6 +718,7 @@ module fetch_stage #(
     assign fe_pc_o           = buf_pc_q[hd_p];
     assign fe_valid_o        = (count_q != 4'd0);
     assign fe_fault_o        = buf_fault_q[hd_m];
+    assign fe_fault_pf_o     = buf_pf_q[hd_m];
     assign fe_pred_lo_o      = buf_pred_lo_q[hd_m];
     assign fe_pred_hi_o      = buf_pred_hi_q[hd_m];
     assign fe_ghr_o          = buf_ghr_q[hd_m];

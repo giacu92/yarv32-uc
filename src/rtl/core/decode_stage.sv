@@ -121,6 +121,7 @@ module decode_stage #(
     // implemented I-mem), not an instruction. There is no word to decode:
     // it becomes a precise trap with this PC as mtval.
     input wire            fe_fault_i,
+    input wire            fe_fault_pf_i,  // the fault is an instruction PAGE fault (Sv32)
 
     // Prediction carried in the head entry (BP_PUSH_LOOKUP=1): one direction
     // bit per halfword slot, selected by the PC being decoded, plus the GHR
@@ -830,7 +831,13 @@ module decode_stage #(
 
         if (take_fault) begin
             // No instruction word exists. The word is a don't-care; the
-            // exception below carries the cause and the faulting PC.
+            // exception below carries the cause and the faulting PC. A
+            // spanning low half waiting for this word is the instruction
+            // that faulted: the trap's epc is ITS pc, and tval (below) the
+            // address that could not be fetched -- the privileged spec's
+            // rule, and what lets a page-fault handler return to the start
+            // of the instruction rather than into its middle.
+            if (span_pending) src_pc = hold_pc_q;
         end else if (span_complete) begin
             // Stitch: low half = hold_word_q[15:0] (bytes 2-3 of word W),
             // upper half = fe_instr_i[15:0] (bytes 0-1 of word W+1). PC is the
@@ -1417,10 +1424,11 @@ module decode_stage #(
                             dec_illegal = 1'b0;
                         end else dec_illegal = 1'b1;
                     end else if (S_MODE_EN && funct7 == 7'b0001001 && rd_field == 5'b00000) begin
-                        // SFENCE.VMA: M, or S unless mstatus.TVM. A nop
-                        // (SYS_FENCE) until the MMU exists.
+                        // SFENCE.VMA: M, or S unless mstatus.TVM. Execute
+                        // flushes the TLBs and refetches with SV32_EN, and
+                        // retires it as a nop otherwise.
                         if (priv_m || (priv_i == PRIV_S && !tvm_i)) begin
-                            sys_op      = SYS_FENCE;
+                            sys_op      = SYS_SFENCE_VMA;
                             dec_illegal = 1'b0;
                         end else dec_illegal = 1'b1;
                     end else if (funct7 == 7'b0001001) begin  // SFENCE.VMA -> illegal (no VM)
@@ -1482,7 +1490,7 @@ module decode_stage #(
         // useful -- it names where the pc went.
         if (take_fault) begin
             exc_req   = 1'b1;
-            exc_cause = MCAUSE_INSTR_ACC;
+            exc_cause = fe_fault_pf_i ? MCAUSE_INSTR_PF : MCAUSE_INSTR_ACC;
             exc_tval  = fe_pc_i;
         end
 

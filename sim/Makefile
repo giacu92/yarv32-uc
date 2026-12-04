@@ -26,6 +26,7 @@ RTL := \
 	../src/rtl/core/branch_predictor.sv \
 	../src/rtl/core/execute_stage.sv \
 	../src/rtl/core/rv32imac_zicsr_zifencei.sv \
+	../src/rtl/core/mmu.sv \
 	../src/rtl/utils/native_ram.sv \
 	mem_fuzz.sv \
 	../src/rtl/utils/clint.sv \
@@ -118,6 +119,7 @@ REGRESS_TESTS := \
 	csr_ops:isa/csr_ops/build:20000:probe@0x2000=600d \
 	umode_ops:isa/umode_ops/build:20000:probe@0x2000=600d \
 	smode_ops:isa/smode_ops/build:40000:probe@0x2000=600d \
+	sv32_ops:isa/sv32_ops/build:60000:probe@0x2000=600d \
 	amo_ops:isa/amo_ops/build:20000:probe@0x2000=600d \
 	amo_stress:amo_stress/build:400000:trace:x10=600d \
 	fencei_ops:isa/fencei_ops/build:20000:probe@0x2000=600d \
@@ -302,8 +304,9 @@ regress-fuzz: $(TOP)
 #                     mepc -- a data load of I-mem. mtval is right (it holds
 #                     the instruction); the load reads D-mem. Without S the
 #                     test stops before that point and passes.
-#   rv32si-dirty      Needs Sv32 page tables (A/D bits). Expected to fail
-#                     until SV32_EN exists (plan T5).
+#   rv32si-dirty      Needs Sv32 page tables (A/D bits): S builds without
+#                     SV32_EN only. Passes with -GSV32_EN=1 (Svade: its
+#                     handler sets D itself).
 # (rv32mi-instret_overflow left this list on 2026-11-22: mcycleh / minstreth
 # are implemented, and minstret now counts in the commit cycle, so a write
 # to either half suppresses the writing instruction's own increment.)
@@ -317,8 +320,10 @@ COMPLIANCE_XFAIL := \
 	rv32mi-pmpaddr:3
 ifneq ($(findstring S_MODE_EN=1,$(VPARAMS)),)
 COMPLIANCE_XFAIL += \
-	rv32mi-illegal:5 \
-	rv32si-dirty:7
+	rv32mi-illegal:5
+ifeq ($(findstring SV32_EN=1,$(VPARAMS)),)
+COMPLIANCE_XFAIL += rv32si-dirty:7
+endif
 endif
 
 compliance: $(TOP)

@@ -619,8 +619,6 @@ module decode_stage #(
     wire fwd_rs1 = ex_wb_en_i & (ex_wb_addr_i != 5'd0) & (rs1_field == ex_wb_addr_i) & uses_rs1;
     wire fwd_rs2 = ex_wb_en_i & (ex_wb_addr_i != 5'd0) & (rs2_field == ex_wb_addr_i) & uses_rs2;
 
-    wire [XLEN-1:0] rs1_fwd = fwd_rs1 ? ex_wb_data_i : rs1_data_i;
-    wire [XLEN-1:0] rs2_fwd = fwd_rs2 ? ex_wb_data_i : rs2_data_i;
 
     // =================================================================
     // Source selection + uniform 32-bit decode (one always_comb).
@@ -1669,8 +1667,13 @@ module decode_stage #(
         de_d.rs1_addr        = rs1_addr_dec;
         //        de_d.rs1_data      = rs1_data_i;
         //        de_d.rs2_data      = rs2_data_i;
-        de_d.rs1_data        = rs1_fwd;
-        de_d.rs2_data        = rs2_fwd;
+        // An unused source carries 0, as it did when the register file was
+        // addressed with rs*_addr_dec (= uses ? field : 0, x0 reads 0). The
+        // zeroing now happens here, after the read, so the read address no
+        // longer waits for uses_rs* (see rs1_addr_o below). fwd_rs* already
+        // implies uses_rs*.
+        de_d.rs1_data        = fwd_rs1 ? ex_wb_data_i : (uses_rs1 ? rs1_data_i : '0);
+        de_d.rs2_data        = fwd_rs2 ? ex_wb_data_i : (uses_rs2 ? rs2_data_i : '0);
         de_d.imm             = imm;
         de_d.rd              = rd_field;
         de_d.alu_op          = alu_op;
@@ -1868,8 +1871,14 @@ module decode_stage #(
     assign pred_redirect_addr_o    = cf_target;
 
     // Register-read addresses drive the reg file.
-    assign rs1_addr_o              = rs1_addr_dec;
-    assign rs2_addr_o              = rs2_addr_dec;
+    // Register-file read addresses straight from the instruction fields, not
+    // rs*_addr_dec: uses_rs* comes out of the bottom of the decoder case tree
+    // (csr legality -> sys_op -> wb_src -> reg_write), and soc-r5a's worst
+    // setup paths (+0.036 ns) all ran that cone into the read address and on
+    // through the regfile and forward mux to de_q.rs1_data. Reading a register
+    // an instruction does not use is harmless: de_d.rs*_data is zeroed above.
+    assign rs1_addr_o              = rs1_field;
+    assign rs2_addr_o              = rs2_field;
 
     // D/E output
     assign de_o                    = de_q;

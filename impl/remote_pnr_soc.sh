@@ -138,8 +138,12 @@ tar -c -C "$STAGE" . | ssh "$HOST" "tar -x -C ~/$RUN"
 # without that file a GUI run parsed every file as Verilog 2001 and failed on
 # the first `package` (EX3444), 2026-11-27. impl/pnr/cmd.do is an OUTPUT. Values and reasons as impl/pnr_check.tcl
 # (timing-priority placer/router pair 2 / 1, plain-text per-path report) and
-# the cache repo's impl/pnr_check.tcl (-init_primitives 1: top_soc's reset
-# synchronizer relies on its power-up value).
+# the cache repo's impl/pnr_check.tcl. Primitive initial values (top_soc's
+# reset synchronizer relies on its power-up value) are NOT set here: this
+# gw_sh (V1.9.11.03) rejects `set_option -init_primitives` ("unknown option",
+# soc-r5 first attempt, 2026-12-04). They come from "Initialize_Primitives"
+# in the process config, which PnR turns into `-init_all` in cmd.do; the
+# check after the run fails it if that flag is missing.
 TCL=$(
     cat <<EOF
 open_project /home/\$env(USER)/$RUN/$PROJ.gprj
@@ -149,7 +153,6 @@ set_option -global_freq 50.000
 set_option -place_option 2
 set_option -route_option 1
 set_option -gen_text_timing_rpt 1
-set_option -init_primitives 1
 run syn
 $SEED_TCL
 ${PNR_EXTRA:-}
@@ -165,6 +168,10 @@ ssh "$HOST" "cd ~/$RUN && QT_QPA_PLATFORM=offscreen QT_OPENGL=software \
 }
 
 mkdir -p "$OUT"
+if ! ssh "$HOST" "grep -qx -- '-init_all' ~/$RUN/impl/pnr/cmd.do"; then
+    echo "WARNING: impl/pnr/cmd.do has no -init_all -- primitive power-up values" \
+         "were not applied; this bitstream must not be flashed" | tee "$OUT/INIT_ALL_MISSING" >&2
+fi
 scp -q "$HOST:~/$RUN/run.log" "$HOST:~/$RUN/run.tcl" "$OUT/" || true
 scp -q "$HOST:~/$RUN/impl/gwsynthesis/*_syn.rpt.html" "$HOST:~/$RUN/impl/gwsynthesis/*_syn_rsc.xml" \
     "$OUT/" 2>/dev/null || true

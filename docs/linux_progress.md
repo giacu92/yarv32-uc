@@ -1076,3 +1076,34 @@ instruction boundary as Spike.
 
 Re-verified after D60: quicksort / ecall cosims PASS, `make regress` 21/21
 and `make compliance` 73+4 / 77+6 with S off / on.
+
+### soc-r5a PnR (2026-12-04): +0.036 ns, 50 MHz closed; limiter back in decode
+`impl/remote_pnr_soc.sh HEAD soc-r5a` at `3f15747` (S_MODE_EN=0, trap
+target as concatenation D55). The first attempt, soc-r5, never ran: this
+`gw_sh` rejects `set_option -init_primitives`; the line is gone and the
+script now fails loudly unless `cmd.do` carries `-init_all` (it does, from
+the process config's `Initialize_Primitives`, exactly as soc-r4).
+- Worst setup **+0.036 ns**, hold +0.313. `trap/vec_target` is gone from the
+  25 worst paths: D55 removed the soc-r4 limiter.
+- New limiter, 18 of 25 paths: `fetch head_q[2] -> buf_fault RAMOUT ->
+  pred_imm -> src_instr32 -> de_d.csr_wren -> sys_op -> wb_src ->
+  reg_write -> uses_rs1 -> rs1_addr -> regfile -> rs1_fwd -> de_q.rs1_data`.
+  The register-file READ ADDRESS was `uses_rs1 ? rs1_field : 0`, so the
+  whole decoder cone (now longer by the M1/T3 CSR-legality terms) sat in
+  front of the regfile. The other 7 are `head_q[0] -> u_cache` skid/slot
+  registers at +0.396 and up.
+
+| # | Decision | Why |
+|---|---|---|
+| D62 | Register-file read addresses come straight from `rs1_field`/`rs2_field`; `de_d.rs*_data` is zeroed after the read when the source is unused | Bit-identical (an unused source read x0 = 0 before, is forced to 0 now; forwarding already required `uses_rs*`), and takes ~6 ns of decoder cone out of the regfile address. quicksort 48510 cyc unchanged, all cosims/compliance/regress green |
+
+### soc-r6 PnR (2026-12-04): +0.218 ns with D62
+Working tree = `3f15747` + D62, S_MODE_EN=0. Worst setup **+0.218 ns**
+(soc-r5a +0.036), hold +0.313, `-init_all` present. The decode
+`uses_rs1 -> regfile` group is gone from the 25 worst paths. New order:
+`ex_state_q -> u_dport -> bus_bridge accept -> axi awaddr -> u_plic`
+claim/complete decode `-> insvc_q` (+0.218 .. +0.747, MMIO, three
+fabric levels in one cycle as in PnR run 1 of the MCU), then
+`head_q[1] -> u_cache slot_lookup_q / fetch req_pc_q` (+0.486), then
+`u_cache rq_blk_q -> fetch buf_pred_lo_q` (+0.827). Nothing in the list
+is new logic from T3.

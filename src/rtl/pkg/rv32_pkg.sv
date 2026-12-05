@@ -115,6 +115,17 @@ package rv32_pkg;
     // run, and soc-r4 isolates the SD boot change.
     localparam int unsigned FE_HEAD_REG = 0;
 
+    // With SV32_EN: does decode's predicted redirect still launch the fetch
+    // in its own cycle (fetch_stage PRED_REDIR_INCYCLE)? Ignored without the
+    // MMU, which always keeps the in-cycle launch. 2026-12-05 A/B, S + SV32:
+    //   1 = soc-r13v/r14v: +0.079 ns, CoreMark 418 234 cyc/iter (BSRAM, i10)
+    //   0 = soc-r16v:      +0.643 ns, CoreMark 448 942 cyc/iter (+7.3%;
+    //       quicksort 49 804 -> 53 115)
+    // 0 takes the predictor's target adder off the I-cache request but costs
+    // a cycle per predicted-taken branch, and still misses the +0.7 ns GO
+    // line, so the shipping value stays 1.
+    localparam int unsigned SV32_PRED_INCYCLE = 1;
+
     // Supervisor mode (linux-mmu, plan T3 = M11, 2026-12-04). 1 = S-mode,
     // medeleg/mideleg, the S CSRs, sret, MPRV/SUM/MXR, TVM/TSR/TW,
     // mcounteren/scounteren, sfence.vma (a nop until SV32_EN). 0 = the

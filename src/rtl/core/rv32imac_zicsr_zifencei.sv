@@ -296,7 +296,8 @@ module rv32imac_zicsr_zifencei #(
         .EXEC_REDIR_INCYCLE((SV32_EN != 0) ? 0 : EXEC_REDIR_INCYCLE),
         // S-mode puts M/S delegation between the PLIC and the trap target;
         // keep that cone off the I-side address (soc-r6s, -3.23 ns).
-        .TRAP_REDIR_INCYCLE((S_MODE_EN != 0) ? 0 : 1)
+        .TRAP_REDIR_INCYCLE((S_MODE_EN != 0) ? 0 : 1),
+        .PRED_REDIR_INCYCLE((SV32_EN != 0) ? rv32_pkg::SV32_PRED_INCYCLE : 1)
     ) fetch_stage_i (
         .clk_i            (clk_i),
         .rstn_i           (rstn_i),

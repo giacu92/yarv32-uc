@@ -1494,3 +1494,27 @@ flow, not the design:
   lever (§6.5 fallback): take the decode-predicted address off the I-cache
   request in its own cycle under SV32, or make the cache's slot lookup
   independent of the request address.
+
+### D74: `SV32_PRED_INCYCLE` knob, and soc-r16v (2026-12-05)
+- `fetch_stage` parameter `PRED_REDIR_INCYCLE`: at 0 a predicted redirect
+  only loads `pc_q` and the first read at the target goes out next cycle;
+  `issue_addr` is then `pc_q`, a flop, on every cycle, and `pred_hold`
+  (on the ungated `pred_sel_i`) covers the redirect cycle. The CPU top sets
+  it from the new `rv32_pkg::SV32_PRED_INCYCLE` under `SV32_EN`, and to 1
+  without the MMU.
+- **soc-r16v** (S + SV32, knob 0): worst setup **+0.643 ns** (r13v +0.079),
+  hold +0.313. The target adder is gone from the paths; the new worst is
+  `head_q -> decoder -> pred_target_sel -> MMU i_take -> u_cache
+  cache_accept -> skid_q[0][0].addr` CE, i.e. the request VALID.
+- Cost in sim (S + SV32): CoreMark (BSRAM, 10 iterations) 418 234 ->
+  448 942 cyc/iter (**+7.3%**), quicksort 49 804 -> 53 115 (+6.6%). Without
+  SV32 unchanged (48 510). All green with the knob at 0: BSRAM regress 22/22
+  in three configs, SoC regress 29 / 1 both phases, SoC compliance 81 + 2,
+  co-sims sv32 / smode / coremark PASS.
+- **Decision (owner): the shipping value stays 1** (soc-r13v behaviour, 0
+  cycles), because 0 costs 7% of CoreMark and still misses the +0.7 ns GO
+  line. With the knob at 1 the cycle counts are r13v's (CoreMark 418 234,
+  quicksort 49 804), BSRAM regress 22/22 (S off, S + SV32), SoC regress
+  29 / 1 both phases. Next: register the I request at the cache input (the
+  cache's own `cache_accept` / slot bookkeeping is the common end of the
+  r13v and r16v paths).

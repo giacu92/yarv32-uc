@@ -205,6 +205,21 @@ module fetch_stage #(
     // -> imem_req.addr -> launch -> cache slot lookup. The CPU top sets it
     // to !S_MODE_EN, so the S-less build is unchanged.
     parameter int TRAP_REDIR_INCYCLE = 1,
+    // Decode's predicted redirect launching in-cycle (2026-08-31 form).
+    //   1 = the redirect cycle issues the read AT the predicted target.
+    //   0 = a predicted redirect only loads pc_q, and the first read at the
+    //       target goes out next cycle (+1 cycle per predicted-taken branch).
+    //       issue_addr is then pc_q, a flop, on every cycle.
+    // Why: with the MMU (SV32_EN) every worst path of soc-r13v / r14v /
+    // r15v ran head_q -> decoder -> pred_dir_target (src_pc + imm, a carry
+    // chain) -> issue_addr -> MMU I pass mux -> I-cache slot lookup, at
+    // +0.079 / +0.079 / +0.011 ns. Replicating the head pointer (FE_HEAD_REG)
+    // moved the start of those paths and bought nothing; taking the
+    // predicted address off the request removes the leg (soc-r16v: +0.643
+    // ns) at a cycle per predicted-taken branch (CoreMark +7.3%). The CPU top
+    // sets it from rv32_pkg::SV32_PRED_INCYCLE under SV32_EN (shipping 1)
+    // and to 1 without the MMU.
+    parameter int PRED_REDIR_INCYCLE = 1,
     // Buffer-head read select shape (timing knob, behaviour-identical).
     //   0 = one 3-bit head_q drives every read mux, and head+1 is an adder
     //       on it -- the shape of the frozen MCU run 8 and of soc-r1..r3.
@@ -400,7 +415,8 @@ module fetch_stage #(
     // the 2026-09-01 run to -3.812 ns (see EXEC_REDIR_INCYCLE).
     wire exec_incycle = (EXEC_REDIR_INCYCLE != 0) && branch_valid_i &&
         ((TRAP_REDIR_INCYCLE != 0) || !branch_trap_i);
-    wire incycle_launch = exec_incycle || pred_redirect;
+    wire pred_incycle = (PRED_REDIR_INCYCLE != 0) && pred_redirect;
+    wire incycle_launch = exec_incycle || pred_incycle;
     wire [XLEN-1:0]
         exec_incycle_addr = (TRAP_REDIR_INCYCLE != 0) ? branch_addr_i : branch_nt_addr_i;
     wire [XLEN-1:0] incycle_addr = ((EXEC_REDIR_INCYCLE != 0) && branch_valid_i) ?
@@ -411,7 +427,11 @@ module fetch_stage #(
     // file -> branch compare cone on every address bit (soc-r8v, -3.36 ns,
     // through the MMU's I mux into the I-cache). The gating moves to the
     // enable (pred_hold below), where it costs nothing.
-    wire addr_sel_pred = (EXEC_REDIR_INCYCLE != 0) ? incycle_launch : pred_sel_i;
+    // With PRED_REDIR_INCYCLE = 0 nothing launches in-cycle (the CPU top
+    // only uses it together with EXEC_REDIR_INCYCLE = 0), so the address is
+    // always the sequential one.
+    wire addr_sel_pred = (PRED_REDIR_INCYCLE == 0) ?
+        1'b0 : (EXEC_REDIR_INCYCLE != 0) ? incycle_launch : pred_sel_i;
     wire [XLEN-1:0]
         issue_addr = addr_sel_pred ? incycle_addr : redir_launched_q ? pc_next_block : pc_q;
 
@@ -443,7 +463,13 @@ module fetch_stage #(
     // (decode stalled with the branch at its head): issue nothing. The
     // sequential words it would have fetched are past a predicted-taken
     // branch, i.e. killed by the redirect when it fires, so this is free.
-    wire pred_hold = (EXEC_REDIR_INCYCLE == 0) && pred_sel_i && !pred_redirect;
+    // With PRED_REDIR_INCYCLE = 0 the hold covers the redirect cycle itself
+    // as well: pc_q still holds the wrong-path address until the edge, so
+    // nothing may launch while decode has a predicted-taken branch at its
+    // head. pred_sel_i (ungated) rather than pred_redirect keeps decode's
+    // stall / flush cone off the enable, as above.
+    wire pred_hold = (PRED_REDIR_INCYCLE == 0) ?
+        pred_sel_i : (EXEC_REDIR_INCYCLE == 0) && pred_sel_i && !pred_redirect;
     wire bus_issue = (inflight_q < 2'd2) && (available_issue >= 5'd2) &&
         (incycle_launch || !pc_fault) && !exec_redir_hold && !pred_hold;
     // A fault pushes 1 word and launches no read -> its own >=1 gate. Hold it

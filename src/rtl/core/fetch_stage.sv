@@ -252,6 +252,13 @@ module fetch_stage #(
     // Native 64-bit instruction-memory interface (read-only).
     output ifetch_req_t imem_req_o,
     input  ifetch_rsp_t imem_rsp_i,
+    // imem_rsp_i.ready split by the request's region, both from flops (see
+    // rv32_pkg::IFETCH_NC_BIT): ready if addr[IFETCH_NC_BIT] = 0 / = 1.
+    // launch selects between them with the address bit as its last 2:1, so
+    // the late issue address no longer travels through the I-mem side's
+    // ready logic. imem_rsp_i.ready is used only by a VERILATOR check.
+    input  wire         imem_rdy_c_i,
+    input  wire         imem_rdy_nc_i,
     // With rvalid: the response is a translation fault (mmu.sv, SV32_EN),
     // not data. Pushed as one fault entry, like an out-of-range response.
     input  wire         imem_fault_i,
@@ -448,7 +455,52 @@ module fetch_stage #(
     wire fault_push = pc_fault && (available >= 5'd1) && !rsp_cap && (inflight_q == 2'd0);
 
     // Read launch accepted this cycle.
-    wire launch = bus_issue && imem_rsp_i.ready;
+    //
+    // The I-mem side's ready depends on the request ADDRESS: behind the
+    // SoC's cache an uncached request (addr[23], bootrom / bypass) is only
+    // accepted into an idle port. Taken as one `ready`, that put the issue
+    // address -- the decode predictor's target adder, the latest signal in
+    // fetch -- through the MMU's pass-through mux and the cache's region
+    // decode, then back into launch -> inflight_d / pc_d / req_pc_d
+    // (soc-r9v, -0.882 ns). The I side now supplies the two answers from
+    // flops and the address bit picks one as the LAST 2:1 of launch.
+    //
+    // launch_seq is the same select on the SEQUENTIAL address, a flop / a
+    // flop adder. It equals launch on every non-redirect cycle: there
+    // issue_addr is the sequential address, except with EXEC_REDIR_INCYCLE
+    // = 0 while pred_sel_i is high -- and then pred_hold forces bus_issue
+    // low, so both are 0. pc_d reads launch only on non-redirect cycles, so
+    // it takes launch_seq and the predictor's target leaves pc_q entirely.
+    // inflight_d / req_pc_d / redir_launched_d also count the redirect
+    // cycle's launch AT the target, so they keep the full launch.
+    // Equivalence with the single-ready form is asserted below.
+    localparam int unsigned NC_BIT = rv32_pkg::IFETCH_NC_BIT;
+    wire seq_nc = redir_launched_q ? pc_next_block[NC_BIT] : pc_q[NC_BIT];
+    wire issue_nc = addr_sel_pred ? incycle_addr[NC_BIT] : seq_nc;  // = issue_addr[NC_BIT]
+    wire launch_c = bus_issue && imem_rdy_c_i;
+    wire launch_nc = bus_issue && imem_rdy_nc_i;
+    wire launch = issue_nc ? launch_nc : launch_c;
+    wire launch_seq = seq_nc ? launch_nc : launch_c;
+`ifdef VERILATOR
+    wire launch_ref = bus_issue && imem_rsp_i.ready;  // the pre-split form
+    always_ff @(posedge clk_i) begin
+        if (rstn_i) begin
+            assert (issue_nc == issue_addr[NC_BIT])
+            else $fatal(1, "fetch: issue_nc != issue_addr[%0d]", NC_BIT);
+            assert (launch == launch_ref)
+            else
+                $fatal(
+                    1,
+                    "fetch: split-ready launch=%0d differs from bus_issue&&ready=%0d (addr=%08h)",
+                    launch,
+                    launch_ref,
+                    issue_addr
+                );
+            assert (redirect || (launch_seq == launch))
+            else $fatal(1, "fetch: launch_seq differs from launch on a non-redirect cycle");
+        end
+    end
+`endif
 
     always_comb begin
         // Accept read data when a stale response is owed (discard it) or
@@ -564,8 +616,10 @@ module fetch_stage #(
             // The word at pc_q is already in flight when redir_launched_q,
             // so pc steps past it -- twice if this cycle launched the block
             // after it as well. Every one of these adders runs on pc_q.
-            if (redir_launched_q) pc_d = launch ? pc_next_block2 : pc_next_block;
-            else if (launch) pc_d = pc_next_block;
+            // launch_seq, not launch: identical here (non-redirect), but
+            // its address term is the sequential one -- see launch above.
+            if (redir_launched_q) pc_d = launch_seq ? pc_next_block2 : pc_next_block;
+            else if (launch_seq) pc_d = pc_next_block;
             if (fault_push) begin
                 // A fault PC advances past the unfetchable 8-byte word.
                 pc_d = pc_next_block;

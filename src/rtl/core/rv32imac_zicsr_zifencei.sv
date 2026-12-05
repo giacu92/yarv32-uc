@@ -102,6 +102,11 @@ module rv32imac_zicsr_zifencei #(
     // 32-bit words; fetch keeps up to 2 reads outstanding).
     output ifetch_req_t imem_req_o,
     input  ifetch_rsp_t imem_rsp_i,
+    // imem_rsp_i.ready split by the request's region bit
+    // (rv32_pkg::IFETCH_NC_BIT), both from flops: ready if that bit is 0 /
+    // 1. A memory whose ready ignores the address ties both to its ready.
+    input  wire         imem_rdy_c_i,
+    input  wire         imem_rdy_nc_i,
 
     // Native D-mem (LSU data RAM, byte-strobed).
     output mem_req_t dmem_req_o,
@@ -153,6 +158,8 @@ module rv32imac_zicsr_zifencei #(
     // -------------------------------------------------------------
     ifetch_req_t                   fe_req;
     ifetch_rsp_t                   fe_rsp;
+    logic                          fe_rdy_c;  // fe_rsp.ready, split by region
+    logic                          fe_rdy_nc;
     // LSU native peri side -> the peri bridge -> axi_peri.
     mem_req_t                      peri_req;
     mem_rsp_t                      peri_rsp;
@@ -304,6 +311,8 @@ module rv32imac_zicsr_zifencei #(
         .pred_sel_i       (pred_target_sel),
         .imem_req_o       (fe_req),
         .imem_rsp_i       (fe_rsp),
+        .imem_rdy_c_i     (fe_rdy_c),
+        .imem_rdy_nc_i    (fe_rdy_nc),
         .imem_fault_i     (fe_mmu_fault),
         .imem_fault_pf_i  (fe_mmu_fault_pf),
         .xlate_i          (fe_xlate),
@@ -626,16 +635,22 @@ module rv32imac_zicsr_zifencei #(
             .m_prsp_i     (peri_rsp),
             .c_ireq_i     (fe_req),
             .c_irsp_o     (fe_rsp),
+            .c_irdy_c_o   (fe_rdy_c),
+            .c_irdy_nc_o  (fe_rdy_nc),
             .c_ifault_o   (fe_mmu_fault),
             .c_ifault_pf_o(fe_mmu_fault_pf),
             .fe_inflight_i(fe_inflight),
             .i_xlate_o    (fe_xlate),
             .m_ireq_o     (imem_req_o),
-            .m_irsp_i     (imem_rsp_i)
+            .m_irsp_i     (imem_rsp_i),
+            .m_irdy_c_i   (imem_rdy_c_i),
+            .m_irdy_nc_i  (imem_rdy_nc_i)
         );
     end else begin : g_no_mmu
         assign imem_req_o      = fe_req;
         assign fe_rsp          = imem_rsp_i;
+        assign fe_rdy_c        = imem_rdy_c_i;
+        assign fe_rdy_nc       = imem_rdy_nc_i;
         assign fe_mmu_fault    = 1'b0;
         assign fe_mmu_fault_pf = 1'b0;
         assign fe_xlate        = 1'b0;

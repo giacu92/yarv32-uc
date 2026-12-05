@@ -200,6 +200,10 @@ module top_soc (
     // -----------------------------------------------------------------
     ifetch_req_t        imem_req;
     ifetch_rsp_t        imem_rsp;
+    // The cache I-port's wready split by region (addr[23]), from flops; fetch
+    // selects with the address bit as its last 2:1 (soc-r9v timing).
+    wire                ic_rdy_c;
+    wire                ic_rdy_nc;
     mem_req_t           dmem_req;
     mem_rsp_t           dmem_rsp;
 
@@ -229,21 +233,23 @@ module top_soc (
         .ITLB_N            (rv32_pkg::ITLB_N),
         .DTLB_N            (rv32_pkg::DTLB_N)
     ) u_cpu (
-        .clk_i       (clk_core),
-        .rstn_i      (rstn_core),
-        .boot_addr_i (BOOT_ADDR),
-        .axi_peri    (axi_bus_peri.master),
-        .imem_req_o  (imem_req),
-        .imem_rsp_i  (imem_rsp),
-        .dmem_req_o  (dmem_req),
-        .dmem_rsp_i  (dmem_rsp),
-        .msip_i      (msip),
-        .mtip_i      (mtip),
-        .mtime_i     (mtime),
-        .meip_i      (meip),
-        .seip_i      (seip),
-        .fencei_req_o(fencei_req),
-        .fencei_ack_i(fencei_ack)
+        .clk_i        (clk_core),
+        .rstn_i       (rstn_core),
+        .boot_addr_i  (BOOT_ADDR),
+        .axi_peri     (axi_bus_peri.master),
+        .imem_req_o   (imem_req),
+        .imem_rsp_i   (imem_rsp),
+        .imem_rdy_c_i (ic_rdy_c),
+        .imem_rdy_nc_i(ic_rdy_nc),
+        .dmem_req_o   (dmem_req),
+        .dmem_rsp_i   (dmem_rsp),
+        .msip_i       (msip),
+        .mtip_i       (mtip),
+        .mtime_i      (mtime),
+        .meip_i       (meip),
+        .seip_i       (seip),
+        .fencei_req_o (fencei_req),
+        .fencei_ack_i (fencei_ack)
     );
 
     // -----------------------------------------------------------------
@@ -302,33 +308,35 @@ module top_soc (
         .SDRAM_INIT_US(SDRAM_INIT_US),
         .BOOTROM_FILE (BOOTROM_FILE)
     ) u_cache (
-        .clk_i        (clk_core),
-        .rstn_i       (rstn_core),
-        .sdram_clk_i  (sdram_clk),
-        .icache_req_i (ic_req),
-        .icache_rsp_o (ic_rsp),
-        .dcache_req_i (dc_req),
-        .dcache_rsp_o (dc_rsp),
-        .fencei_req_i (fencei_req),
-        .fencei_ack_o (fencei_ack),
-        .sdram_clk_o  (O_sdram_clk),
-        .sdram_cke_o  (O_sdram_cke),
-        .sdram_cs_n_o (O_sdram_cs_n),
-        .sdram_cas_n_o(O_sdram_cas_n),
-        .sdram_ras_n_o(O_sdram_ras_n),
-        .sdram_wen_n_o(O_sdram_wen_n),
-        .sdram_dqm_o  (O_sdram_dqm),
-        .sdram_addr_o (O_sdram_addr),
-        .sdram_ba_o   (O_sdram_ba),
-        .sdram_dq_io  (IO_sdram_dq),
-        .dbg_state_o  (),
-        .dbg_dport_o  (),
-        .dbg_cnt_o    (),
-        .dbg_acc_o    (),
-        .dbg_go_o     (),
-        .dbg_rsp_o    (),
-        .dbg_tick_o   (),
-        .dbg_hb_o     ()
+        .clk_i             (clk_core),
+        .rstn_i            (rstn_core),
+        .sdram_clk_i       (sdram_clk),
+        .icache_req_i      (ic_req),
+        .icache_rsp_o      (ic_rsp),
+        .icache_wready_c_o (ic_rdy_c),
+        .icache_wready_nc_o(ic_rdy_nc),
+        .dcache_req_i      (dc_req),
+        .dcache_rsp_o      (dc_rsp),
+        .fencei_req_i      (fencei_req),
+        .fencei_ack_o      (fencei_ack),
+        .sdram_clk_o       (O_sdram_clk),
+        .sdram_cke_o       (O_sdram_cke),
+        .sdram_cs_n_o      (O_sdram_cs_n),
+        .sdram_cas_n_o     (O_sdram_cas_n),
+        .sdram_ras_n_o     (O_sdram_ras_n),
+        .sdram_wen_n_o     (O_sdram_wen_n),
+        .sdram_dqm_o       (O_sdram_dqm),
+        .sdram_addr_o      (O_sdram_addr),
+        .sdram_ba_o        (O_sdram_ba),
+        .sdram_dq_io       (IO_sdram_dq),
+        .dbg_state_o       (),
+        .dbg_dport_o       (),
+        .dbg_cnt_o         (),
+        .dbg_acc_o         (),
+        .dbg_go_o          (),
+        .dbg_rsp_o         (),
+        .dbg_tick_o        (),
+        .dbg_hb_o          ()
     );
 
     // -----------------------------------------------------------------

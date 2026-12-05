@@ -355,6 +355,16 @@ package rv32_pkg;
     // ---------------------------------------------------------------
     localparam int unsigned IFETCH_DW = 64;  // fetch word width (bytes 0..7)
 
+    // Region-split I-side ready (timing, soc-r9v). Besides ifetch_rsp_t.ready
+    // the I-mem side supplies two flop-only readies, one for a request whose
+    // address bit IFETCH_NC_BIT is 0 (cached) and one for 1 (uncached), and
+    // fetch picks between them with that address bit as its last 2:1. Must
+    // equal yarv32_cache_pkg::SYS_MEM_BIT, the cache's cached/uncached split
+    // (the cache folds CACHE_BYPASS into the cached ready itself). A memory
+    // whose ready does not depend on the address (BSRAM, the MMU in
+    // translate mode) ties both to its ready, which makes the bit a don't-care.
+    localparam int unsigned IFETCH_NC_BIT = 23;
+
     typedef struct packed {
         logic            valid;   // request valid (launch a read)
         logic [XLEN-1:0] addr;    // byte address (8-byte aligned in steady state)

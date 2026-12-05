@@ -1401,3 +1401,28 @@ Runs, S + SV32, one change each:
 Verified (D71 + D72): BSRAM regress 22/22 in all three configs (quicksort
 48510 / 48510 / 49804); SoC S + SV32 regress 29 / 1 skipped both phases,
 compliance 81+2; SoC S-off regress 29 / 1 skipped both phases.
+
+### D73 and soc-r12v, soc-r13v (2026-12-05): 50 MHz closed with S + SV32
+- **D73** fetch launch off flop-only cache readies. The cache
+  (`yarv32-native-caches` 108a705) exports `icache_wready_c_o` /
+  `icache_wready_nc_o`, both from flops (the bypass folded into `_c`); the
+  MMU passes them through split (`c_irdy_c_o` / `c_irdy_nc_o`). Fetch
+  computes `launch = issue_nc ? launch_nc : launch_c`, so the fetch
+  address's bit 23 (`rv32_pkg::IFETCH_NC_BIT`, must equal
+  `yarv32_cache_pkg::SYS_MEM_BIT`) is the last 2:1 instead of feeding the
+  ready itself, and `pc_q` advances on `launch_seq`, which selects on the
+  sequential (flop-derived) address. The cache's own `cache_accept[0]`
+  uses the same split form. VERILATOR asserts: the split readies agree
+  with the combined one, `launch` equals `bus_issue && ready`, and
+  `launch_seq == launch` whenever no redirect is in the cycle. The BSRAM
+  tops tie both readies to `imem_rsp.ready`.
+Runs, S + SV32:
+- soc-r12v (D73 in fetch/MMU, cache accept still on the combined ready):
+  **-0.487 ns**, one endpoint: `head_q -> decode -> pred_dir_target ->
+  cache accept -> slot_lookup_q`. The fetch -> pc_q group is gone.
+- soc-r13v (+ split `cache_accept[0]`): **+0.079 ns worst setup, hold
+  +0.316 ns, no violated endpoint. 50 MHz closed with S + SV32.** The
+  worst paths start at `head_q[0]` / `head_q[2]` and run through the
+  decoder, the MCU build's limiter; the worst still ends at
+  `slot_lookup_q`. +0.079 is inside the placement noise, so this is a pass,
+  not a margin.

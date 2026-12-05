@@ -118,6 +118,10 @@ module sim_top #(
     // -----------------------------------------------------------------
     ifetch_req_t        imem_req;
     ifetch_rsp_t        imem_rsp;
+    // The cache I-port's wready split by region (addr[23]), from flops; fetch
+    // selects with the address bit as its last 2:1 (soc-r9v timing).
+    wire                ic_rdy_c;
+    wire                ic_rdy_nc;
     mem_req_t           dmem_req;
     mem_rsp_t           dmem_rsp;
 
@@ -162,6 +166,8 @@ module sim_top #(
         .axi_peri    (axi_bus_peri.master),
         .imem_req_o  (imem_req),
         .imem_rsp_i  (imem_rsp),
+        .imem_rdy_c_i (ic_rdy_c),
+        .imem_rdy_nc_i(ic_rdy_nc),
         .dmem_req_o  (dmem_req),
         .dmem_rsp_i  (dmem_rsp),
         .msip_i      (msip),
@@ -233,6 +239,8 @@ module sim_top #(
         .sdram_clk_i  (clk_i),
         .icache_req_i (ic_req),
         .icache_rsp_o (ic_rsp),
+        .icache_wready_c_o (ic_rdy_c),
+        .icache_wready_nc_o(ic_rdy_nc),
         .dcache_req_i (dc_req),
         .dcache_rsp_o (dc_rsp),
         .fencei_req_i (fencei_req),

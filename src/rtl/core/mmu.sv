@@ -92,6 +92,11 @@ module mmu #(
     // Core I side (fetch) and downstream I-mem.
     input  ifetch_req_t c_ireq_i,
     output ifetch_rsp_t c_irsp_o,
+    // c_irsp_o.ready split by region (rv32_pkg::IFETCH_NC_BIT), flop-only:
+    // pass-through forwards the I-mem's split readies, translate mode
+    // answers its own address-independent ready on both.
+    output wire         c_irdy_c_o,
+    output wire         c_irdy_nc_o,
     output wire         c_ifault_o,    // with rvalid: the fetch faulted
     output wire         c_ifault_pf_o, // 1 = page fault, 0 = access fault
     output wire         i_xlate_o,     // fetch translation on (to fetch)
@@ -99,7 +104,9 @@ module mmu #(
     // this stage's included, minus responses delivered (faults included).
     input  wire [1:0]   fe_inflight_i,
     output ifetch_req_t m_ireq_o,
-    input  ifetch_rsp_t m_irsp_i
+    input  ifetch_rsp_t m_irsp_i,
+    input  wire         m_irdy_c_i,
+    input  wire         m_irdy_nc_i
 );
 
     // =================================================================
@@ -339,6 +346,16 @@ module mmu #(
         c_irsp_o.rvalid = m_irsp_i.rvalid || i_inject;
         c_irsp_o.rdata  = m_irsp_i.rdata;
     end
+    // Split readies for fetch's launch (soc-r9v): the same mux as
+    // c_irsp_o.ready, but over the I-mem's two flop-only readies, so the
+    // fetch address no longer crosses this mux into the I-cache's region
+    // decode and back. i_pass / is_v_q / i_xlate are flops or CSR-derived.
+    // In translate mode the I-mem sees the PHYSICAL address while fetch
+    // selects with the VIRTUAL bit -- harmless, both answers are the same.
+    wire i_own_rdy = !is_v_q && i_xlate;
+    assign c_irdy_c_o  = i_pass ? m_irdy_c_i : i_own_rdy;
+    assign c_irdy_nc_o = i_pass ? m_irdy_nc_i : i_own_rdy;
+
     assign c_ifault_o    = i_inject;
     assign c_ifault_pf_o = if_pf_q;
 

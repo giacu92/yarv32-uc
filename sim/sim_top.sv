@@ -161,22 +161,24 @@ module sim_top #(
         .ITLB_N            (rv32_pkg::ITLB_N),
         .DTLB_N            (rv32_pkg::DTLB_N)
     ) u_cpu (
-        .clk_i       (clk_i),
-        .rstn_i      (rstn_i),
-        .boot_addr_i (32'h0000_0000),
-        .axi_peri    (axi_bus_peri.master),
-        .imem_req_o  (imem_req),
-        .imem_rsp_i  (imem_rsp),
-        .dmem_req_o  (dmem_req),
-        .dmem_rsp_i  (dmem_rsp),
-        .msip_i      (msip),
-        .mtip_i      (mtip),
-        .mtime_i     (mtime),
-        .meip_i      (meip),
-        .seip_i      (1'b0),                 // the MCU PLIC has no S context
+        .clk_i        (clk_i),
+        .rstn_i       (rstn_i),
+        .boot_addr_i  (32'h0000_0000),
+        .axi_peri     (axi_bus_peri.master),
+        .imem_req_o   (imem_req),
+        .imem_rsp_i   (imem_rsp),
+        .imem_rdy_c_i (imem_rsp.ready),       // BSRAM: ready ignores the address
+        .imem_rdy_nc_i(imem_rsp.ready),
+        .dmem_req_o   (dmem_req),
+        .dmem_rsp_i   (dmem_rsp),
+        .msip_i       (msip),
+        .mtip_i       (mtip),
+        .mtime_i      (mtime),
+        .meip_i       (meip),
+        .seip_i       (1'b0),                 // the MCU PLIC has no S context
         // BSRAM memories are always coherent: fence.i is a flush + refetch.
-        .fencei_req_o(),
-        .fencei_ack_i(1'b1)
+        .fencei_req_o (),
+        .fencei_ack_i (1'b1)
     );
 
     // -----------------------------------------------------------------

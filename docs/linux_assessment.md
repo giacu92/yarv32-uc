@@ -903,9 +903,11 @@ To reach GO, the owner must:
 2. **Boot once from the SD card.** The 5/5 is met over the UART; the SD
    path has not yet carried the MMU chain on silicon (it has in sim).
 3. **Buy timing margin to ≥ +0.7 ns at 50 MHz**, one variable per run. The
-   first lever is the `FE_HEAD_REG = 1` A/B (D48). The knob exists and is
-   behaviour-identical, but it has never been PnR'd, and `head_q` is the
-   start of every worst path in soc-r13v. If that is not enough, the §6.5
+   first lever, the `FE_HEAD_REG = 1` A/B (D48), was run as soc-r15v:
+   +0.011 ns, no gain -- the paths moved to the replicated head copy and
+   still end at the cache's `slot_lookup_q`. What binds is the
+   decode-predicted fetch address reaching the I-cache slot lookup in one
+   cycle. If that is not enough, the §6.5
    fallbacks follow in order: spend a cycle on the fetch -> cache accept,
    shrink the TLBs, give up predictor depth, lower the clock. The last
    still leaves timing CONDITIONAL rather than NO-GO down to 25 MHz.

@@ -1482,3 +1482,15 @@ flow, not the design:
   +0.316 ns), `-init_all` present. The ssh master dropped during the report
   copy (connection reset); PnR had finished on the host and the reports were
   copied by hand.
+- **soc-r15v (`FE_HEAD_REG = 1` A/B, D48's first PnR)**: S + SV32, same
+  tree as soc-r14v plus the knob. Sim first: BSRAM regress 22/22 (S off and
+  S + SV32, quicksort 48510 / 49804, unchanged) and SoC regress 29 / 1
+  skipped both phases, with the copy-equivalence `$fatal` live. PnR: worst
+  setup **+0.011 ns** (r14v +0.079), hold +0.232. Inside the noise, i.e.
+  **no gain**: the worst paths now start at the replicated `head_p_q` copy
+  and still end at `u_cache/slot_lookup_q` (then `miss_seen_q`). The
+  `head_q` fanout was not what binds; the predicted target reaching the
+  cache's slot lookup in the same cycle is. `FE_HEAD_REG` stays 0. Next
+  lever (§6.5 fallback): take the decode-predicted address off the I-cache
+  request in its own cycle under SV32, or make the cache's slot lookup
+  independent of the request address.

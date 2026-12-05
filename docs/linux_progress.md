@@ -1476,3 +1476,9 @@ flow, not the design:
 - `misa` fixed on `main-fixes` (`d310749`): 0x4000_2104 set N (bit 13)
   instead of M (bit 12); now 0x4000_1104, spelled out by letter. regress
   21/21, compliance 63 + 4 xfail, quicksort cosim PASS. Pushed.
+- **soc-r14v (D4 confirmation run)**: `680830d` with `PKG_SET="S_MODE_EN=1
+  SV32_EN=1"`, i.e. soc-r13v's RTL and cache pin from a commit instead of a
+  dirty tree. `linux_soc.timing_paths` byte-identical to soc-r13v (+0.079 /
+  +0.316 ns), `-init_all` present. The ssh master dropped during the report
+  copy (connection reset); PnR had finished on the host and the reports were
+  copied by hand.

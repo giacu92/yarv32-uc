@@ -859,7 +859,7 @@ that build, with the same thresholds; boot time includes OpenSBI. As in
 | Free LUT4 | 12 898 / 20 736 logic used (62%), **38% free** | **GO** |
 | Free FF | 4 883 / 15 915 used (31%), 69% free | **GO** |
 | Free BSRAM | 15 / 46 used (12 SP, 1 SDPB, 2 pROM), 31 free; DSP 1 MULT36X36 | **GO** |
-| Timing | 50 MHz: worst setup **+0.079 ns**, worst hold +0.316 ns, 0 violated endpoints. One run. Under D4, Gowin PnR is deterministic and has no seed option, so "≥ 3 seeds" means one run plus a confirmation re-run of the same tree. **That re-run has not been done.** Between netlists the placement noise here is ~1.5 ns: the same untouched path measured -0.882 / -1.37 / -2.39 ns in soc-r9v / r10v / r11v | **CONDITIONAL** (≥ 40 MHz with < +0.7 ns) |
+| Timing | 50 MHz: worst setup **+0.079 ns**, worst hold +0.316 ns, 0 violated endpoints. One run. Under D4, Gowin PnR is deterministic and has no seed option, so "≥ 3 seeds" means one run plus a confirmation re-run of the same tree. **Confirmation re-run done: soc-r14v (tree `680830d`, same RTL and cache pin) produced a byte-identical `timing_paths` report, +0.079 / +0.316 ns.** The median is therefore +0.079 ns. Between netlists the placement noise here is ~1.5 ns: the same untouched path measured -0.882 / -1.37 / -2.39 ns in soc-r9v / r10v / r11v | **CONDITIONAL** (≥ 40 MHz with < +0.7 ns) |
 | Limiter location | The worst paths start at fetch `head_q[0]` / `head_q[2]` and run through the decoder cone and `pred_dir_target`. The worst one **ends at `u_cache/slot_lookup_q`**, the cache's lookup/slot register (+0.079 ns). See the paragraph below the table | **CONDITIONAL** |
 | Boot time | Board: UART load of the 1 731 301-byte chain took 150 s at 115200, then OpenSBI + Linux reached the shell in a few seconds (kernel timestamp `Run /bin/sh` at 0.95 s). **Power-on to shell ≈ 2.7 min**: boots 2-5 measured 161-162 s from SRAM programming (~8 s) to the prompt. Sim, SD path: OpenSBI banner at 126.8 M cycles, prompt at 212.4 M cycles = 4.25 s at 50 MHz, loader included. The SD boot of the MMU chain has not been run on the board | **GO** (≤ 5 min, loader included) |
 | Boot reliability | **5/5**: the T6 boot, then boots 2-5 back to back from a script (program SRAM, send the chain with `yboot.py --no-wait`, wait for `/ #`). Every boot: all five frames CRC good, loader jump at 150 s, kernel `Run /bin/sh` at 0.945413 s (identical in all five), program-to-prompt 161-162 s. The three failed attempts before the first boot were host-flow faults (programmer killed while yboot held the UART; stale input read as frame 0's ack), not the design. All five used the UART path, none the SD card | **GO** |
@@ -898,9 +898,8 @@ the SD boot above, so no MMU-vs-nommu boot ratio is claimed here.
 are CONDITIONAL; every other row, boot reliability included (5/5), is GO.
 To reach GO, the owner must:
 
-1. **Re-run PnR on the soc-r13v tree** (the D4 confirmation run). It should
-   reproduce +0.079 ns exactly. If it does not, the D4 premise is wrong and
-   the 3-seed rule applies as written.
+1. ~~Re-run PnR on the soc-r13v tree~~ (the D4 confirmation run): **done**,
+   soc-r14v reproduced it byte for byte, so the D4 premise holds here too.
 2. **Boot once from the SD card.** The 5/5 is met over the UART; the SD
    path has not yet carried the MMU chain on silicon (it has in sim).
 3. **Buy timing margin to ≥ +0.7 ns at 50 MHz**, one variable per run. The

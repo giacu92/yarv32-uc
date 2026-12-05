@@ -839,6 +839,93 @@ SDRAM base is physical, so no flush is needed on a mapping change), the
 SD boot path, the M8 peripherals (the PLIC already has an S context), and
 `fence.i`.
 
+### 6.6 T7 review of the MMU build (2026-12-05)
+
+**Status.** T0-T6 are done. T6 met its gate in simulation (the SD-card
+model, run through `sim/soc/opensbi.py`; the `make linux-mmu` target the
+plan names was never added) and on the board: the soc-r13v
+bitstream (S + SV32, tree `333207a`, board log `6315952`) booted OpenSBI
+1.8 and Linux 6.18.64 with Sv32 paging to the BusyBox shell over the UART
+loader on 2026-12-05, and then four more times in a row (5/5). The T6
+item still open is the `rdtime` / `fork` userspace program. This review applies §6.3's criteria row by row to
+that build, with the same thresholds; boot time includes OpenSBI. As in
+§6.4, every timing figure comes from a single PnR run.
+
+**Review by the §6.3 criteria** (soc-r13v = GowinSynthesis + PnR of
+`top_soc` with `S_MODE_EN = SV32_EN = 1`, ITLB/DTLB 4 entries, one run):
+
+| Criterion | Evidence | Verdict |
+|---|---|---|
+| Free LUT4 | 12 898 / 20 736 logic used (62%), **38% free** | **GO** |
+| Free FF | 4 883 / 15 915 used (31%), 69% free | **GO** |
+| Free BSRAM | 15 / 46 used (12 SP, 1 SDPB, 2 pROM), 31 free; DSP 1 MULT36X36 | **GO** |
+| Timing | 50 MHz: worst setup **+0.079 ns**, worst hold +0.316 ns, 0 violated endpoints. One run. Under D4, Gowin PnR is deterministic and has no seed option, so "≥ 3 seeds" means one run plus a confirmation re-run of the same tree. **That re-run has not been done.** Between netlists the placement noise here is ~1.5 ns: the same untouched path measured -0.882 / -1.37 / -2.39 ns in soc-r9v / r10v / r11v | **CONDITIONAL** (≥ 40 MHz with < +0.7 ns) |
+| Limiter location | The worst paths start at fetch `head_q[0]` / `head_q[2]` and run through the decoder cone and `pred_dir_target`. The worst one **ends at `u_cache/slot_lookup_q`**, the cache's lookup/slot register (+0.079 ns). See the paragraph below the table | **CONDITIONAL** |
+| Boot time | Board: UART load of the 1 731 301-byte chain took 150 s at 115200, then OpenSBI + Linux reached the shell in a few seconds (kernel timestamp `Run /bin/sh` at 0.95 s). **Power-on to shell ≈ 2.7 min**: boots 2-5 measured 161-162 s from SRAM programming (~8 s) to the prompt. Sim, SD path: OpenSBI banner at 126.8 M cycles, prompt at 212.4 M cycles = 4.25 s at 50 MHz, loader included. The SD boot of the MMU chain has not been run on the board | **GO** (≤ 5 min, loader included) |
+| Boot reliability | **5/5**: the T6 boot, then boots 2-5 back to back from a script (program SRAM, send the chain with `yboot.py --no-wait`, wait for `/ #`). Every boot: all five frames CRC good, loader jump at 150 s, kernel `Run /bin/sh` at 0.945413 s (identical in all five), program-to-prompt 161-162 s. The three failed attempts before the first boot were host-flow faults (programmer killed while yboot held the UART; stale input read as frame 0's ack), not the design. All five used the UART path, none the SD card | **GO** |
+| Correctness | On the D73 tree: BSRAM regress 22/22 in three configs (S off, S on, S + SV32; quicksort 48510 / 48510 / 49804). SoC regress 29 pass + 1 skipped in both SDRAM phases, with S + SV32 and with S off (includes `soc_torture`). SoC compliance S + SV32: 81 pass + 2 expected failures (`rv32mi-pmpaddr`, `rv32ui-ma_data`). riscv-tests `v` env: 60 pass + 1 xfail (`ma_data`). Co-sims vs Spike all PASS: quicksort 33589, ecall 17, smode 94, sv32 6933, amo_stress 62581, coremark 331282 retires. `sv32_ops` caught 13/13 RTL mutants | **GO** |
+
+**How the limiter row was judged.** §6.3 wrote this row before the MMU
+existed. It assumed the TLB would sit in the cache's tag-compare / hit
+path, and it asked whether the limiter was already there. The design took
+another route. The MMU sits at the CPU's ports (D64), with a registered
+stage in front of both the ITLB (D66) and the DTLB (D65). No TLB compare
+is in the cache hit path, and no TLB appears in the 25 worst paths. Read
+literally, the row is therefore GO: the binding path is not a tag compare.
+The worst path does end inside the cache, though. It ends at the lookup
+register that accepts a fetch request, reached through the fetch -> cache
+request handshake. Its slack is +0.079 ns, far below the +2 ns that the
+CONDITIONAL column asks for. The row was written to protect the cache
+front end from the address path, and that protection is not in place. The
+risk is not the TLB but the fetch handshake into the cache, which three
+fixes (D70, D73 and the split `cache_accept[0]`) have already pushed back
+once. Because the literal reading and the intent disagree, the row is
+recorded as CONDITIONAL. The mitigation is the same as for the timing
+row.
+
+**Performance cost of Sv32, recorded for the default decision.** The core
+pays one cycle per mispredict under SV32, because the core forces fetch's
+`EXEC_REDIR_INCYCLE = 0` (D70): quicksort goes from 48510 to 49804 cycles,
++2.7%. It also pays one cycle per translated D access, because translated
+accesses always take the captured launch (D65). M-mode code (OpenSBI, the
+loader) and builds with `SV32_EN = 0` keep the fast paths, and with S off or
+S on without SV32 the core is cycle-identical to the earlier builds. The
+nommu boot reaches its prompt at 73.15 M cycles, but that run starts from a
+bootrom stub with no loader. It cannot be set against the 212.4 M cycles of
+the SD boot above, so no MMU-vs-nommu boot ratio is claimed here.
+
+**Verdict: CONDITIONAL.** No row is NO-GO. Timing and the limiter location
+are CONDITIONAL; every other row, boot reliability included (5/5), is GO.
+To reach GO, the owner must:
+
+1. **Re-run PnR on the soc-r13v tree** (the D4 confirmation run). It should
+   reproduce +0.079 ns exactly. If it does not, the D4 premise is wrong and
+   the 3-seed rule applies as written.
+2. **Boot once from the SD card.** The 5/5 is met over the UART; the SD
+   path has not yet carried the MMU chain on silicon (it has in sim).
+3. **Buy timing margin to ≥ +0.7 ns at 50 MHz**, one variable per run. The
+   first lever is the `FE_HEAD_REG = 1` A/B (D48). The knob exists and is
+   behaviour-identical, but it has never been PnR'd, and `head_q` is the
+   start of every worst path in soc-r13v. If that is not enough, the §6.5
+   fallbacks follow in order: spend a cycle on the fetch -> cache accept,
+   shrink the TLBs, give up predictor depth, lower the clock. The last
+   still leaves timing CONDITIONAL rather than NO-GO down to 25 MHz.
+4. **Optional T7 performance items**, each as its own A/B with PnR. None is
+   needed for GO, and none should go in before items 1-3, because each one
+   moves the netlist that the margin is measured on:
+   - VIPT lookup inside the cache, to get the live load launch back under
+     translation (needs a cache-interface change in the submodule).
+   - Sstc.
+   - Larger TLBs, if slack allows.
+
+**Default.** Per §6.5 T7, the MMU build becomes the Linux SoC default once
+this review reads GO, and nommu stays buildable as long as 6.18 LTS
+supports it. **The current CONDITIONAL verdict does not make it the
+default yet.** `S_MODE_EN` and `SV32_EN` stay 0 in `rv32_pkg`, and the
+nommu build on `linux-soc` remains the board fallback. Ground rule 1 of
+§6.5 (keep nommu until the MMU build boots 5/5) is now satisfied, so only
+the timing and limiter rows stand between this build and the default.
+
 ---
 
 ## 7. What was verified vs estimated

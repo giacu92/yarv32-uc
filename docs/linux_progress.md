@@ -1449,3 +1449,30 @@ flow, not the design:
   that, bytes the board printed before the port was opened (here an older
   firmware's output) were read as frame 0's ack, and yboot left the
   sequence after frame 0 although the loader had answered `K`.
+
+### T6: 5/5 board boots; T7 review drafted (2026-12-05)
+- Boots 2-5 ran back to back from `~/yarv-boot/t6/boot5.sh` on the host
+  (program SRAM with an absolute `--fsFile` path -- a relative one fails
+  with `Not found any data File` -- then `yboot.py --no-wait`, wait for
+  `/ #`). All PASS: program-to-prompt 162 / 161 / 161 / 162 s, loader jump
+  at 150 s every time, kernel `Run /bin/sh` at 0.945413 s in all five boots
+  (the boot is deterministic to the printk microsecond). With the T6 boot
+  that makes **5/5**, all over the UART; the SD path has not carried the
+  MMU chain on silicon. Logs in `impl/runs/t6-board/` (gitignored).
+- **T7 review** written as `docs/linux_assessment.md` §6.6: resources,
+  boot time, reliability and correctness GO; timing (+0.079 ns, one run)
+  and the limiter location (worst path ends at the cache `slot_lookup_q`)
+  CONDITIONAL. **Verdict CONDITIONAL**; the MMU build does not become the
+  default yet. Next actions listed there: the D4 confirmation PnR run, one
+  SD boot, timing margin starting with the `FE_HEAD_REG = 1` A/B.
+- Co-sims on the D73 tree, all PASS: quicksort 33589, ecall 17, smode 94,
+  sv32 6933, amo_stress 62581, coremark 331282 retires.
+- BusyBox `df` (with `-h`) enabled in the MMU rootfs
+  (`~/yarv-linux/br-config/busybox-yarv-mmu.config`, outside this repo;
+  image `~/yarv-linux/mmu/images/rootfs-df.cpio`, chain `t6-df.yl` on the
+  host). Sim: `mount -t proc proc /proc; df -h` answers at 222.2 M cycles.
+  The only filesystem is the initramfs (ramfs, size 0), which `df` lists
+  only with `-a`.
+- `misa` fixed on `main-fixes` (`d310749`): 0x4000_2104 set N (bit 13)
+  instead of M (bit 12); now 0x4000_1104, spelled out by letter. regress
+  21/21, compliance 63 + 4 xfail, quicksort cosim PASS. Pushed.

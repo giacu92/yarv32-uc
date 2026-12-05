@@ -1285,6 +1285,24 @@ module execute_stage #(
 
         // Exactly one launch branch, and the three states they belong to
         // (EX_IDLE / EX_MEM_LAUNCH) are mutually exclusive by construction.
+        // The peri port is driven only by the captured launch (a flop-derived
+        // condition), and is zero otherwise -- including its payload, so an
+        // idle peri bus never shows an older op's registered address. It is
+        // deliberately NOT an arm of the D-mem chain below: as the second arm
+        // behind the live load launch, every peri field depended on
+        // dmem_load_drive, i.e. on the live EA's peri bit, and the bridge
+        // passes awaddr straight through to the slaves' write decode
+        // (soc-r10v: -2.162 ns, ALU EA -> bridge awaddr -> PLIC insvc). The
+        // two are exclusive by state: the live launch is EX_IDLE only, the
+        // captured one EX_MEM_LAUNCH only.
+        if (is_peri_rsp & captured_drive) begin
+            peri_req_o.wvalid = 1'b1;
+            peri_req_o.we     = wr_phase;
+            peri_req_o.addr   = mem_addr_q;  // registered EA
+            peri_req_o.wdata  = mem_wdata_q;
+            peri_req_o.wstrb  = mem_wstrb_q;
+        end
+
         if ((LSU_LIVE_LOAD != 0) && dmem_load_drive) begin
             // Live D-mem LOAD launch. A load carries no write data and no
             // strobes, so those stay at their zero defaults rather than
@@ -1292,17 +1310,7 @@ module execute_stage #(
             mem_req_o.wvalid = 1'b1;
             mem_req_o.addr   = lsu_ea;
         end else if (is_peri_rsp) begin
-            // we is gated by the drive, matching mem_req_o.we below. The
-            // bridge only reads we under wvalid, so an ungated version was
-            // functionally safe -- but it left we=1 alongside wvalid=0 and a
-            // registered address belonging to an older op, which is the exact
-            // shape of mixed-lifetime bundle that cost a board bring-up here
-            // (see the note above). One AND buys the invariant back.
-            peri_req_o.wvalid = captured_drive;
-            peri_req_o.we     = captured_drive & wr_phase;
-            peri_req_o.addr   = mem_addr_q;  // registered EA
-            peri_req_o.wdata  = mem_wdata_q;
-            peri_req_o.wstrb  = mem_wstrb_q;
+            // Peri access: the D-mem port stays idle (driven above).
         end else begin
             mem_req_o.wvalid = dmem_captured_drive;
             mem_req_o.we     = dmem_store_we;

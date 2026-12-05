@@ -86,8 +86,18 @@ module axi4_lite_plic_sifive #(
             end
         end
     end
-    assign meip_o = any[0];
-    assign seip_o = any[1];
+    // Registered (D71): the arbitration above -- a priority compare chain
+    // over every source -- fed mip.MEIP/SEIP, the trap unit's interrupt pick
+    // and the trap target into fetch's pc_q in one cycle (soc-r7s +0.357 ns,
+    // soc-r9v -0.819 ns as the second limiter). One cycle of interrupt
+    // latency; after a claim the line drops a cycle late, which is the
+    // ordinary "claim returns 0" case a PLIC driver already handles.
+    logic [NCTX-1:0] any_q;
+    always_ff @(posedge clk_i)
+        if (!rstn_i) any_q <= '0;
+        else any_q <= any;
+    assign meip_o = any_q[0];
+    assign seip_o = any_q[1];
 
     // ---------------------------------------------------------------
     // AXI plumbing (single outstanding, BVALID / RVALID held)

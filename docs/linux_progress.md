@@ -1360,3 +1360,44 @@ Result on S + SV32: **rv32ui 38+1, rv32um 8, rv32ua 10, rv32uc 1, 0 fail**;
 the xfail is `ma_data` (misaligned traps, the documented property). The
 trace of `rv32ui-ld_st` shows the A and D software paths taken (fetch fault
 twice, store fault three times on one page).
+
+### T6 in sim (2026-12-05): Linux with Sv32 boots to the BusyBox shell
+SoC sim, S + SV32 core (the D70 tree, 9c95aa5), the board's boot path: the
+M9 loader copies the T2 chain from the SD card model (1 731 301 bytes:
+Linux 6.18 Image + initramfs + DTB + OpenSBI 1.8 fw_dynamic), OpenSBI
+enters the kernel in S-mode with paging. Milestones: loader `K` 89.7 M
+cycles, OpenSBI banner 126.8 M, kernel 145.3 M, `Enter 'help'` at
+**212 390 519 cycles (4.25 s at 50 MHz)**. The kernel reports `ASID
+allocator disabled (0 bits)` (D63), base ISA acim, the PLIC with 2
+contexts, ttyS0 on the 16550; `/bin/sh` runs as init in U-mode. Console
+kept in `impl/runs/t6-sim/` (gitignored). The T6 sim gate is met; the board
+run needs 50 MHz closed with SV32 first (soc-r9v..r11v, below/above).
+
+### D71 / D72 and soc-r10v, soc-r11v (2026-12-05)
+- **D71** `axi4_lite_plic_sifive`: meip/seip registered. The arbitration
+  (priority compare over every source) reached mip, the interrupt pick and
+  the trap target into `pc_q` in one cycle -- soc-r7s's limiter and
+  soc-r9v's second group. One cycle of interrupt latency; after a claim
+  the line drops a cycle late (the ordinary "claim returns 0" case).
+- **D72** `execute_stage`: the peri request is driven only by the captured
+  launch and is zero otherwise. It used to be the second arm of the D-mem
+  if-chain, behind the live load launch, so every peri field depended on
+  `dmem_load_drive` -- the live EA's peri bit -- and the bridge passes
+  awaddr straight into the slaves' write decode. The two launches are
+  exclusive by state (EX_IDLE vs EX_MEM_LAUNCH). An idle peri bus is now
+  all-zero instead of showing the last registered address.
+Runs, S + SV32, one change each:
+- soc-r10v (D71): **-2.162 ns**. PLIC -> pc_q gone; the new worst is
+  `ALU EA -> MMU D pass mux -> bridge awaddr -> PLIC insvc` (D72's target).
+- soc-r11v (D71 + D72): **-2.386 ns**. Every one of the 25 worst paths is
+  now the fetch group: `head_q -> decode -> pred_dir_target -> fetch
+  address -> I-cache ready (addr bit 23, cached vs uncached) -> MMU I pass
+  mux -> fetch launch -> pc_q / req_pc_q`. The same path measured -0.882 /
+  -1.37 / -2.39 in r9v / r10v / r11v without being touched: placement
+  noise on this design is well above the 0.7 ns quoted for the MCU, so the
+  path has to go, not shrink. Fix in progress: the cache exports flop-only
+  cached / uncached readies and fetch picks one with the address bit as
+  its last 2:1 (and on the sequential, flop-derived address for pc_q).
+Verified (D71 + D72): BSRAM regress 22/22 in all three configs (quicksort
+48510 / 48510 / 49804); SoC S + SV32 regress 29 / 1 skipped both phases,
+compliance 81+2; SoC S-off regress 29 / 1 skipped both phases.

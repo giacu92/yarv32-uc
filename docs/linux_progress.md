@@ -1426,3 +1426,26 @@ Runs, S + SV32:
   decoder, the MCU build's limiter; the worst still ends at
   `slot_lookup_q`. +0.079 is inside the placement noise, so this is a pass,
   not a margin.
+
+### T6 on the board (2026-12-05): PASS -- Linux with Sv32 to the BusyBox shell
+soc-r13v bitstream (S + SV32, +0.079 ns) loaded into SRAM with
+`programmer_cli --run 2`; the T6 chain (the same 1 731 301-byte, 5-frame
+image the sim boots from its SD model, md5 e676ace1) sent over the 115200
+UART with `yboot.py --no-wait` (kit in `~/yarv-boot/t6/` on the host). All
+five frames CRC good, loader jumped after 150 s of transfer; OpenSBI v1.8
+(`Base ISA rv32imac`), Linux 6.18.64, `ASID allocator disabled (0 bits)`,
+`Memory: 5320K/7168K available`, `Run /bin/sh as init process` at 0.95 s
+kernel time, `/ #`. The same sequence as the sim. Console in
+`impl/runs/t6-board/` (gitignored). **The T6 gate is met in sim and on
+silicon.**
+Two lessons from the three runs that failed before it, both in the host
+flow, not the design:
+- Program the FPGA *before* opening the UART. With the FT2232's UART
+  channel held open by yboot, `programmer_cli` programs the device but
+  never exits, and killing it drops the UART under yboot. Programmed alone
+  it exits in ~8 s. (T4 got away with the other order: its 24 s transfer
+  ended before the programmer was ever killed.)
+- `yboot.py --no-wait` now flushes the input buffer before frame 0. Without
+  that, bytes the board printed before the port was opened (here an older
+  firmware's output) were read as frame 0's ack, and yboot left the
+  sequence after frame 0 although the loader had answered `K`.

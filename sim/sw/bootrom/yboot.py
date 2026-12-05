@@ -72,6 +72,12 @@ while pos < len(blob):
 print(f'~{len(blob) * 10 / a.baud:.0f} s at {a.baud} baud')
 
 s = serial.Serial(a.port, a.baud, timeout=0.1)
+if a.no_wait:
+    # Nothing drains the line before frame 0 in this mode, so bytes the board
+    # printed before the port was opened (an earlier firmware's output, the
+    # loader's own 'Y') would be read as frame 0's ack.
+    time.sleep(0.2)
+    s.reset_input_buffer()
 s.reset_input_buffer()
 
 

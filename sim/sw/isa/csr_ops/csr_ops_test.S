@@ -4,7 +4,7 @@
  * failing check number at D-mem 0x2004 next to the 0xBAD marker.
  *
  * Checks:
- *   1  misa == 0x4000_2104 : RV32, I + M + C, and NOT A (bit 0). The core
+ *   1  misa == 0x4000_1104 : RV32, I + M + C, and NOT A (bit 0). The core
  *      decodes every standard AMO/LR/SC as illegal, so misa must not
  *      advertise A.
  *   2  mcycle advances between two reads.
@@ -56,7 +56,7 @@ _start:
 
     /* ---- 1: misa ---- */
     csrr    a0, misa
-    CHECK   1, a0, 0x40002104
+    CHECK   1, a0, 0x40001104
 
     /* ---- 2: mcycle advances ---- */
     csrr    a0, mcycle

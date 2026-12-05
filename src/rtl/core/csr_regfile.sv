@@ -127,7 +127,7 @@ module csr_regfile (
     wire  [    63:0] minstret_inc = {minstreth_q, regs[10]} + {63'd0, instr_retire_i};
 
     // Architected reset values (M-mode). misa = RV32 I/M/C:
-    //   MXL[31:30]=1 (RV32), C=bit2, I=bit8, M=bit13.
+    //   MXL[31:30]=1 (RV32), C=bit2, I=bit8, M=bit12.
     // A (bit 0) is deliberately CLEAR: this core decodes every standard AMO /
     // LR / SC as illegal (decode_stage.sv, OPC_AMO carries only Zilx), so
     // advertising A would invite software that trusts misa -- a Linux kernel
@@ -136,7 +136,13 @@ module csr_regfile (
     // a real A implementation. Guarded by sw/isa/csr_ops.
     // mstatus resets with MPP = 2'b11 (M): only M-mode is implemented, so
     // MPP is effectively read-only 11 (see MSTATUS_RESET in rv32_pkg).
-    localparam logic [XLEN-1:0] MISA_RESET = 32'h4000_2104;
+    // Spelled out by letter: until 2026-12-05 this was 0x4000_2104, which
+    // sets bit 13 (N, user-level interrupts) instead of bit 12 (M), so
+    // software reading misa saw "rv32icn" and no multiplier.
+    localparam logic [XLEN-1:0] MISA_RESET = (32'd1 << 30)  // MXL = 1: RV32
+    | (32'd1 << 12)  // M
+    | (32'd1 << 8)  // I
+    | (32'd1 << 2);  // C
 
     always_comb begin
         case (csr_addr_i)

@@ -44,6 +44,11 @@
 #   GW_SH        gw_sh path on the host (default ~/gowin_ide/IDE/bin/gw_sh)
 #   SEED_OPTION  set_option name for the seed (default: probed, see above)
 #   PNR_EXTRA    extra Tcl lines inserted before `run pnr`
+#   PKG_SET      rv32_pkg localparam overrides applied to the STAGED copy
+#                only, e.g. PKG_SET="S_MODE_EN=1 SV32_EN=1" -- builds a
+#                knob configuration without editing the working tree (which
+#                other runs may be compiling from). Each NAME must match one
+#                `localparam int unsigned NAME = <n>;` line or the run stops.
 #
 # Reports land in impl/runs/<tag>/ (gitignored): run.log, the synthesis
 # report, the PnR timing reports (.tr.html, plain-text .tr.txt and
@@ -105,6 +110,13 @@ else
 fi
 mkdir -p "$STAGE/$(dirname "$BOOTROM")"
 cp "$BOOTROM" "$STAGE/$BOOTROM"
+for kv in ${PKG_SET:-}; do
+    n=${kv%%=*} v=${kv#*=}
+    f="$STAGE/src/rtl/pkg/rv32_pkg.sv"
+    c=$(grep -cE "^\s*localparam int unsigned $n = [0-9]+;" "$f" || true)
+    [ "$c" = 1 ] || { echo "PKG_SET: $n matches $c lines in rv32_pkg.sv" >&2; exit 2; }
+    sed -i -E "s/^(\s*localparam int unsigned $n = )[0-9]+;/\1$v;/" "$f"
+done
 
 ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" "test ! -e ~/$RUN" || {
     echo "~/$RUN already exists on $HOST -- pick a new tag" >&2
@@ -187,6 +199,7 @@ ssh "$HOST" "grep -hoE '^ *(SDPB|SDPX9B|DPB|DPX9B|SP|SPX9|pROM|pROMX9|MULT18X18|
     echo "bootrom (md5, from the working tree at $(git rev-parse --short HEAD)):"
     md5sum "$BOOTROM" | sed 's/^/  /'
     echo "PNR_EXTRA: ${PNR_EXTRA:-<none>}"
+    echo "PKG_SET: ${PKG_SET:-<none>}"
     grep -h -i -m3 -E 'Max Frequency|Actual Fmax|clk_core +[0-9]' "$OUT"/*.tr.html 2>/dev/null || true
 } >"$OUT/SUMMARY.txt"
 cat "$OUT/SUMMARY.txt"

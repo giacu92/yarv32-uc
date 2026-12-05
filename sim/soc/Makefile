@@ -86,6 +86,14 @@ compliance: $(TOP)
 	S_MODE=$(if $(findstring S_MODE_EN=1,$(VPARAMS)),1,0) \
 	SV32=$(if $(findstring SV32_EN=1,$(VPARAMS)),1,0) python3 compliance.py
 .PHONY: compliance
+# The rv32u* suites in riscv-tests' `v` environment (U mode under Sv32, S-mode
+# demand paging): build with `make -C ../sw/compliance v RISCV_PREFIX=...`,
+# run with VPARAMS="-GS_MODE_EN=1 -GSV32_EN=1".
+compliance-v: $(TOP)
+	COMPLIANCE_ENV=v \
+	S_MODE=$(if $(findstring S_MODE_EN=1,$(VPARAMS)),1,0) \
+	SV32=$(if $(findstring SV32_EN=1,$(VPARAMS)),1,0) python3 compliance.py
+.PHONY: compliance-v
 
 # Boot the nommu kernel to the BusyBox shell (M10). Pass = the shell echoes
 # BOOT-OK. Reports cycles to `Run /bin/sh` and to the first prompt, and the

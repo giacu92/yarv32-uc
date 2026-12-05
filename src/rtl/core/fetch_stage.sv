@@ -247,6 +247,7 @@ module fetch_stage #(
     // redirect, one cycle earlier).
     input wire            pred_valid_i,
     input wire [XLEN-1:0] pred_addr_i,
+    input wire            pred_sel_i,   // pred_valid_i without its stall / flush gating
 
     // Native 64-bit instruction-memory interface (read-only).
     output ifetch_req_t imem_req_o,
@@ -294,6 +295,7 @@ module fetch_stage #(
     output wire                fe_next_valid_o,    // count >= 2
     output wire                fe_next_fault_o,    // buffer[head+1] fault flag
     output wire                fe_fault_pf_o,      // head fault is a page fault
+    output wire [         1:0] inflight_o,         // inflight_q (a flop; the MMU's fault ordering)
     // head+1's high-half prediction + GHR snapshot. The same-cycle target
     // stitch re-stashes head+1's upper half into decode's hold buffer, so the
     // prediction for that halfword has to travel with it.
@@ -396,8 +398,15 @@ module fetch_stage #(
         exec_incycle_addr = (TRAP_REDIR_INCYCLE != 0) ? branch_addr_i : branch_nt_addr_i;
     wire [XLEN-1:0] incycle_addr = ((EXEC_REDIR_INCYCLE != 0) && branch_valid_i) ?
         exec_incycle_addr : pred_addr_i;
+    // With EXEC_REDIR_INCYCLE = 0 the address select is pred_sel_i, the
+    // prediction WITHOUT decode's stall / flush gating: pred_valid_i carries
+    // flush_i, i.e. execute's mispredict, so selecting on it put the register
+    // file -> branch compare cone on every address bit (soc-r8v, -3.36 ns,
+    // through the MMU's I mux into the I-cache). The gating moves to the
+    // enable (pred_hold below), where it costs nothing.
+    wire addr_sel_pred = (EXEC_REDIR_INCYCLE != 0) ? incycle_launch : pred_sel_i;
     wire [XLEN-1:0]
-        issue_addr = incycle_launch ? incycle_addr : redir_launched_q ? pc_next_block : pc_q;
+        issue_addr = addr_sel_pred ? incycle_addr : redir_launched_q ? pc_next_block : pc_q;
 
     // Room on a redirect cycle is measured against the buffer the redirect
     // is about to zero, not the one still holding wrong-path words: count
@@ -423,8 +432,13 @@ module fetch_stage #(
     // by a flop-fed comparison in execute, so this term costs nothing on the
     // address path -- it gates the enable, not the address.
     wire exec_redir_hold = branch_valid_i && !exec_incycle;
+    // The address points at the predicted target but the redirect is held
+    // (decode stalled with the branch at its head): issue nothing. The
+    // sequential words it would have fetched are past a predicted-taken
+    // branch, i.e. killed by the redirect when it fires, so this is free.
+    wire pred_hold = (EXEC_REDIR_INCYCLE == 0) && pred_sel_i && !pred_redirect;
     wire bus_issue = (inflight_q < 2'd2) && (available_issue >= 5'd2) &&
-        (incycle_launch || !pc_fault) && !exec_redir_hold;
+        (incycle_launch || !pc_fault) && !exec_redir_hold && !pred_hold;
     // A fault pushes 1 word and launches no read -> its own >=1 gate. Hold it
     // off a cycle when a response is landing the same cycle so the buffer
     // never pushes more than 2 words in one cycle, and while any read is
@@ -719,6 +733,7 @@ module fetch_stage #(
     assign fe_valid_o        = (count_q != 4'd0);
     assign fe_fault_o        = buf_fault_q[hd_m];
     assign fe_fault_pf_o     = buf_pf_q[hd_m];
+    assign inflight_o        = inflight_q;
     assign fe_pred_lo_o      = buf_pred_lo_q[hd_m];
     assign fe_pred_hi_o      = buf_pred_hi_q[hd_m];
     assign fe_ghr_o          = buf_ghr_q[hd_m];
@@ -739,6 +754,12 @@ module fetch_stage #(
     initial
         assert (BUF_DEPTH == 8)
         else $fatal(1, "BUF_DEPTH width assumptions broken");
+
+    // pred_valid_i is pred_sel_i gated by stall / flush, never more.
+    always_ff @(posedge clk_i)
+        if (rstn_i)
+            assert (!pred_valid_i || pred_sel_i)
+            else $fatal(1, "fetch: pred_valid_i without pred_sel_i");
 
     // In-flight PC FIFO (req_pc_q oldest, req_pc2_q younger), 2026-11-22.
     // It replaced a single req_pc_q that was only correct while a launch

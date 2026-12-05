@@ -4,6 +4,12 @@
 #   make SUITES=rv32ui      build one suite
 #   make list               show what would be built
 #   make verify-upstream    fail if the vendored riscv-tests tree was edited
+#   make v                  build the rv32u* suites in upstream's `v`
+#                           (Sv32 virtual memory, U-mode) environment into
+#                           build-v/, for the Linux SoC sim only -- see
+#                           test_v.mk for what it does and why not BSRAM.
+#                           Run with `make -C ../../soc compliance-v
+#                           VPARAMS="-GS_MODE_EN=1 -GSV32_EN=1"`.
 #   make clean              remove build/
 #
 # Then run them from sim/:
@@ -45,7 +51,12 @@ SUITES ?= rv32ui rv32um rv32ua rv32uc rv32mi rv32si
 suite_tests = $(patsubst riscv-tests/isa/$(1)/%.S,$(1)/%,$(wildcard riscv-tests/isa/$(1)/*.S))
 TESTS := $(foreach s,$(SUITES),$(call suite_tests,$(s)))
 
-.PHONY: all list clean verify-upstream $(TESTS)
+# The `v` environment exists only for the user-mode suites (upstream builds
+# no v variant of rv32mi/rv32si, whose bodies run in M/S themselves).
+V_SUITES ?= rv32ui rv32um rv32ua rv32uc
+V_TESTS  := $(foreach s,$(V_SUITES),$(addprefix v/,$(call suite_tests,$(s))))
+
+.PHONY: all list clean verify-upstream v $(TESTS) $(V_TESTS)
 
 all: $(TESTS)
 
@@ -57,6 +68,13 @@ $(TESTS):
 	    SUITE=$(patsubst %/,%,$(dir $@)) TEST=$(notdir $@) \
 	    $(if $(RISCV_PREFIX),RISCV_PREFIX=$(RISCV_PREFIX),)
 
+v: $(V_TESTS)
+
+$(V_TESTS):
+	@$(MAKE) --no-print-directory -f test_v.mk \
+	    SUITE=$(patsubst v/%/,%,$(dir $@)) TEST=$(notdir $@) \
+	    $(if $(RISCV_PREFIX),RISCV_PREFIX=$(RISCV_PREFIX),)
+
 list:
 	@for t in $(TESTS); do echo $$t; done
 
@@ -66,4 +84,4 @@ verify-upstream:
 	  || { echo "riscv-tests: VENDORED TREE MODIFIED -- see UPSTREAM.md"; exit 1; }
 
 clean:
-	rm -rf build
+	rm -rf build build-v

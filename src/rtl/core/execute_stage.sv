@@ -165,6 +165,9 @@ module execute_stage #(
 
     // Native memory interface (LSU): loads/stores/Zilx launch here.
     output mem_req_t mem_req_o,
+    // The captured D-mem launch alone, from flops (SV32_EN: the MMU's
+    // translated-mode view of mem_req_o, which it equals while d_xlate_i).
+    output mem_req_t mem_cap_o,
     input  mem_rsp_t mem_rsp_i,
     // Native memory interface for peripherals
     output mem_req_t peri_req_o,
@@ -1315,6 +1318,26 @@ module execute_stage #(
             else mem_req_o.rready = 1'b1;
         end
     end
+
+    always_comb begin
+        mem_cap_o        = '0;
+        mem_cap_o.wvalid = dmem_captured_drive;
+        mem_cap_o.we     = dmem_store_we;
+        mem_cap_o.addr   = mem_addr_q;
+        mem_cap_o.wdata  = mem_wdata_q;
+        mem_cap_o.wstrb  = mem_wstrb_q;
+    end
+`ifdef VERILATOR
+    // Under D translation the live launch and the peri split are off, so the
+    // D-mem request IS the captured one.
+    always_ff @(posedge clk_i)
+        if (rstn_i && d_xlate_i && mem_req_o.wvalid)
+            assert (mem_req_o.wvalid == mem_cap_o.wvalid && mem_req_o.we == mem_cap_o.we &&
+                    mem_req_o.addr == mem_cap_o.addr &&
+                    (!mem_req_o.we || (mem_req_o.wdata == mem_cap_o.wdata &&
+                                       mem_req_o.wstrb == mem_cap_o.wstrb)))
+            else $fatal(1, "execute: translated D request differs from the captured one");
+`endif
 
     // =================================================================
     // Branch resolve + redirect (with prediction check)

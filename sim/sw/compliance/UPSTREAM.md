@@ -23,7 +23,7 @@ the fix, not the core.
 
 ## What is used, and what is not
 
-`riscv-tests.sha256` covers only the files this harness reads (172 files,
+`riscv-tests.sha256` covers only the files this harness reads (177 files,
 ~1 MB) rather than the whole submodule, so `verify-upstream` answers "is the
 code we compile the upstream code" and stays silent about the parts of the
 suite that are never built:
@@ -32,6 +32,8 @@ suite that are never built:
 LICENSE
 env/LICENSE
 env/encoding.h                 CSR numbers, mcause codes, mstatus bits
+env/v/  env/p/riscv_test.h     the `v` (Sv32, U-mode) environment, compiled
+                               verbatim by test_v.mk (added 2026-12-05)
 isa/macros/scalar/             test_macros.h -- TEST_CASE, TEST_RR_OP, ...
 isa/rv32ui  isa/rv32um  isa/rv32uc  isa/rv32mi
 isa/rv64ui  isa/rv64um  isa/rv64uc  isa/rv64mi  isa/rv64si

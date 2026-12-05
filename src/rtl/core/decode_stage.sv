@@ -210,6 +210,9 @@ module decode_stage #(
     // flushes decode (flush_i) and overrides this.
     output wire            pred_redirect_valid_o,
     output wire [XLEN-1:0] pred_redirect_addr_o,
+    // A predicted-taken control-flow instruction is at the head, NOT gated
+    // by stall_i / flush_i: PC- and flop-derived, for fetch's address select.
+    output wire            pred_target_sel_o,
 
     // D/E pipeline register output: the full decoded control word, consumed
     // by the execute stage.
@@ -1877,6 +1880,7 @@ module decode_stage #(
     // chain the D/E field keeps.
     assign pred_redirect_valid_o   = pred_redirect_fire;
     assign pred_redirect_addr_o    = cf_target;
+    assign pred_target_sel_o       = (BP_EN != 0) & is_cf & cf_taken;
 
     // Register-read addresses drive the reg file.
     // Register-file read addresses straight from the instruction fields, not

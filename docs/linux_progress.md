@@ -1292,3 +1292,71 @@ Verified on this tree:
   11's W-only PTE was not a leaf, so other rules faulted them first; the
   PTEs now isolate the rule each check is named for (R A D read-only page,
   W X A D leaf without R, checked with a store).
+
+### soc-r8v PnR (2026-12-05): S + Sv32, -4.042 ns -- three MMU paths
+First PnR with the MMU (tree 0f7c772, `S_MODE_EN = SV32_EN = 1` for the
+ship only). Worst setup **-4.042 ns**. Three groups in the 25 worst, every
+one through `g_mmu.u_mmu`, each a combinational value the MMU read in a mode
+where it is only dynamically irrelevant:
+- A, -4.04: `de_q.alu_op -> ALU EA (live load launch) -> ex_dreq.addr mux ->
+  DTLB tag compare -> walker start -> w_state_q`. Under translation execute
+  drives only its captured launch, but the live address is still on the mux
+  feeding the MMU, and timing sees the static path.
+- B, -3.58: `regfile -> branch compare -> mispredict -> decode flush -> fetch
+  address -> I-cache ready -> MMU I handshake -> ic_out_q`, in pass-through
+  mode too.
+- C, -3.36: the same mispredict cone on the fetch address SELECT, then the
+  MMU's pass/translate address mux, into the I-cache slot lookup / skid.
+
+### D70: three structural fixes for the MMU paths
+- `execute_stage.mem_cap_o`: the captured D-mem launch alone, from flops.
+  The MMU reads it (`c_dcap_i`) for every translated-mode decision -- DTLB
+  lookup, walk start, output-buffer capture; `c_dreq_i` is used only for the
+  pass-through. A sim assert checks the two are equal under translation.
+- The I-fault injection waits on fetch's own `inflight_q` (a flop, new
+  `inflight_o`) being 1 -- only the stage's request outstanding -- instead
+  of an MMU counter of I-mem handshakes. The counter is kept under
+  `ifdef VERILATOR` and asserted equivalent every cycle a fault waits; the
+  SoC's variable-latency I-cache exercises it.
+- With `SV32_EN` the core forces fetch's `EXEC_REDIR_INCYCLE = 0`, and with
+  that setting fetch selects its address on `pred_sel_i` -- decode's
+  prediction WITHOUT its stall / flush gating (new `pred_target_sel_o`); the
+  gating moves to the issue enable. A redirect held by a decode stall issues
+  nothing, which is free: those words are past a predicted-taken branch.
+  Cost: one cycle per mispredict under SV32 -- quicksort 48510 -> 49804
+  (+2.7%). S off and S on without SV32 are cycle-identical.
+Verified: BSRAM regress 22/22 in all three configs; BSRAM compliance 73+4 /
+78+5; co-sims sv32 / smode / quicksort / coremark PASS; SoC (S + SV32)
+regress 29 / 1 skipped both phases, compliance 81+2.
+
+### soc-r9v PnR (2026-12-05): S + Sv32 after D70, -0.882 ns
+Same configuration with D70 (`impl/remote_pnr_soc.sh` gained `PKG_SET`,
+which overrides `rv32_pkg` localparams in the staged copy only, so a knob
+build no longer edits the working tree). Worst setup **-0.882 ns** (from
+-4.042). The MMU is no longer a startpoint or endpoint; it appears only as
+the pass-through muxes on three groups:
+- `fetch head_q -> decode cone -> pred_dir_target -> fetch address -> MMU I
+  pass mux -> I-cache ready -> fetch inflight_d -> pc_q` (-0.882), and the
+  same address into `u_cache skid_q` (-0.827): the MCU's frozen limiter with
+  the MMU's I mux added.
+- `PLIC prio -> wfi_halt -> priv -> scause -> trap tvec -> pc_q` (-0.819):
+  soc-r7s's limiter (+0.357 there), worse by placement.
+- `ALU EA -> u_dport -> MMU D pass mux -> peri xbar -> UART` (-0.642).
+Not closed. Next levers, in order of expected yield: take the MMU's I
+pass-through mux out of the fetch -> I-cache handshake (the ready back to
+fetch is the endpoint that binds); register the PLIC lines (the lever noted
+at soc-r6s/r7s).
+
+### riscv-tests `v` environment (2026-12-05): 60 pass / 1 xfail on the SoC
+rv32ui / um / ua / uc as U-mode programs under Sv32, with upstream's vm.c
+mapping pages on demand and emulating A/D in software (our core is Svade).
+SoC only: vm.c copies code pages through the data side and needs ~512 KiB,
+neither possible on the Harvard BSRAM build. Upstream env/v is compiled
+verbatim (manifest extended to 177 files, `verify-upstream` passes); our
+pieces are `env/v/prelude.h` (DRAM_BASE 0), `env/v/link_soc.ld` (tohost at
+0x2000) and `test_v.mk`. Run: `make -C sim/sw/compliance v` then
+`make -C sim/soc compliance-v VPARAMS="-GS_MODE_EN=1 -GSV32_EN=1"`.
+Result on S + SV32: **rv32ui 38+1, rv32um 8, rv32ua 10, rv32uc 1, 0 fail**;
+the xfail is `ma_data` (misaligned traps, the documented property). The
+trace of `rv32ui-ld_st` shows the A and D software paths taken (fetch fault
+twice, store fault three times on one page).

@@ -23,7 +23,8 @@
  *   = stage empty), so fetch's in-cycle launch path ends at a flop. The
  *   ITLB is looked up on the stage and the PA goes to the I-cache; a fault
  *   is returned as a response with c_ifault_o, in order, once every older
- *   I-cache response has been delivered (ic_out_q == 0).
+ *   I-cache response has been delivered (fetch's own inflight count says
+ *   only this stage's request is outstanding).
  *
  *   Walker. Two levels, through the D-mem port (coherent with stores
  *   through the D-cache). The D side has priority over the I side, and the
@@ -67,6 +68,13 @@ module mmu #(
     // Core D side (execute's D-mem port) and its sideband.
     input  mem_req_t c_dreq_i,
     output mem_rsp_t c_drsp_o,
+    // The same request built from execute's flops only (its captured launch,
+    // which is all it drives while d_xlate_o is set). Every translated-mode
+    // decision reads this one: c_dreq_i also carries the live load launch's
+    // ALU address behind a mux whose select is only DYNAMICALLY off under
+    // translation, and timing analysis sees the static path (soc-r8v:
+    // -4.04 ns, EA adder -> DTLB compare -> walker start).
+    input  mem_req_t c_dcap_i,
     input  wire      c_amo_i,          // AMO: store-type permission on its read
     input  wire      c_atomic_i,       // LR/SC/AMO: access fault on a peri PA
     output wire      c_dfault_o,       // in place of wready: the access faults
@@ -87,6 +95,9 @@ module mmu #(
     output wire         c_ifault_o,    // with rvalid: the fetch faulted
     output wire         c_ifault_pf_o, // 1 = page fault, 0 = access fault
     output wire         i_xlate_o,     // fetch translation on (to fetch)
+    // Fetch's outstanding-read count (a flop): requests the I port accepted,
+    // this stage's included, minus responses delivered (faults included).
+    input  wire [1:0]   fe_inflight_i,
     output ifetch_req_t m_ireq_o,
     input  ifetch_rsp_t m_irsp_i
 );
@@ -187,9 +198,9 @@ module mmu #(
     logic            rd_pend_q;
     logic            rd_peri_q;
 
-    wire c_dv = c_dreq_i.wvalid;
-    wire d_st = c_dreq_i.we | c_amo_i;
-    wire [19:0] d_vpn = c_dreq_i.addr[31:12];
+    wire c_dv = c_dcap_i.wvalid;
+    wire d_st = c_dcap_i.we | c_amo_i;
+    wire [19:0] d_vpn = c_dcap_i.addr[31:12];
 
     logic  dhit;
     tlbe_t dent;
@@ -202,7 +213,7 @@ module mmu #(
                 dent = dtlb_q[k];
             end
     end
-    wire [XLEN-1:0] d_pa = tlb_pa(dent, c_dreq_i.addr);
+    wire [XLEN-1:0] d_pa = tlb_pa(dent, c_dcap_i.addr);
     // A store-type access to an entry with D = 0 re-walks rather than
     // faulting off a possibly stale entry.
     wire d_usable = dhit && (!d_st || dent.d);
@@ -276,7 +287,9 @@ module mmu #(
     logic            if_v_q;  // stage request resolved as a fault
     logic            if_pf_q;
     logic            i_walking_q;
-    logic [     1:0] ic_out_q;  // I-mem requests outstanding (any mode)
+`ifdef VERILATOR
+    logic [     1:0] ic_out_q;  // reference only, see i_inject
+`endif
 
     logic            ihit;
     tlbe_t           ient;
@@ -300,7 +313,14 @@ module mmu #(
     // A stage request left over from a mode change belongs to a killed path:
     // answer it (as a fault) without walking.
     wire i_stale = is_v_q && !if_v_q && !i_walking_q && !i_xlate;
-    wire i_inject = if_v_q && (ic_out_q == 2'd0);
+    // A fault answers the stage's request only after every older I-mem
+    // response: with the stage holding a request that never reached the
+    // I-mem, "nothing older outstanding" is fetch's count being exactly 1.
+    // That count is a flop. A counter of I-mem handshakes here (ic_out_q,
+    // kept below for an equivalence check in simulation) had fetch's
+    // in-cycle redirect -> I-cache ready -> handshake on its D input, in
+    // every mode (soc-r8v: -3.58 ns).
+    wire i_inject = if_v_q && (fe_inflight_i == 2'd1);
     wire i_pass = !i_xlate && !is_v_q;
 
     always_comb begin
@@ -332,7 +352,7 @@ module mmu #(
     // =================================================================
     wire        w_start_d = (w_state_q == W_IDLE) && !w_done_q && d_walk_req;
     wire        w_start_i = (w_state_q == W_IDLE) && !w_done_q && !d_walk_req && i_walk_req;
-    wire [XLEN-1:0] w_start_va = w_start_d ? c_dreq_i.addr : is_va_q;
+    wire [XLEN-1:0] w_start_va = w_start_d ? c_dcap_i.addr : is_va_q;
     wire [21:0] satp_ppn = satp_i[21:0];
     wire [XLEN-1:0] w_l1_addr = {satp_ppn[19:0], w_start_va[31:22], 2'b00};
     wire        w_l1_af = (satp_ppn[21:20] != 2'b00) || w_l1_addr[PERI_ADDR_BIT];
@@ -409,7 +429,6 @@ module mmu #(
             if_v_q       <= 1'b0;
             if_pf_q      <= 1'b0;
             i_walking_q  <= 1'b0;
-            ic_out_q     <= 2'd0;
         end else begin
             // ---------------- walker ----------------
             w_done_q <= 1'b0;
@@ -480,11 +499,11 @@ module mmu #(
 
             if (d_accept) begin
                 ob_v_q     <= 1'b1;
-                ob_we_q    <= c_dreq_i.we;
+                ob_we_q    <= c_dcap_i.we;
                 ob_peri_q  <= dres_pa_q[PERI_ADDR_BIT];
                 ob_addr_q  <= dres_pa_q;
-                ob_wdata_q <= c_dreq_i.wdata;
-                ob_wstrb_q <= c_dreq_i.wstrb;
+                ob_wdata_q <= c_dcap_i.wdata;
+                ob_wstrb_q <= c_dcap_i.wstrb;
             end else if (ob_hs) ob_v_q <= 1'b0;
             if (ob_hs && !ob_we_q) begin
                 rd_pend_q <= 1'b1;
@@ -508,12 +527,14 @@ module mmu #(
                 if_v_q  <= 1'b1;
                 if_pf_q <= i_fault_now && i_fault_pf_now;
             end
-            if (i_cache_hs) is_v_q <= 1'b0;
+            // is_v_q is 0 whenever the pass-through drives the I-mem, so the
+            // clear uses the translated send only (no pass-through handshake
+            // on this flop's D input).
+            if (i_send && m_irsp_i.ready) is_v_q <= 1'b0;
             if (i_inject_hs) begin
                 is_v_q <= 1'b0;
                 if_v_q <= 1'b0;
             end
-            ic_out_q <= ic_out_q + {1'b0, i_cache_hs} - {1'b0, i_cache_rsp};
 
             // ---------------- flush ----------------
             if (flush_i) begin
@@ -524,6 +545,17 @@ module mmu #(
     end
 
 `ifdef VERILATOR
+    // Reference count of I-mem requests outstanding, any mode: i_inject's
+    // old definition, checked against the flop-only one above.
+    always_ff @(posedge clk_i)
+        if (!rstn_i) ic_out_q <= 2'd0;
+        else ic_out_q <= ic_out_q + {1'b0, i_cache_hs} - {1'b0, i_cache_rsp};
+    always_ff @(posedge clk_i)
+        if (rstn_i && if_v_q)
+            assert ((ic_out_q == 2'd0) == (fe_inflight_i == 2'd1))
+            else $fatal(1, "mmu: fetch inflight %0d vs I-mem outstanding %0d",
+                        fe_inflight_i, ic_out_q);
+
     // The core never abandons a request the MMU has started translating:
     // a mem op is not preempted, and de_i is held until it retires or traps.
     always_ff @(posedge clk_i)

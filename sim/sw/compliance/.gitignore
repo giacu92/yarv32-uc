@@ -1,0 +1,2 @@
+# v-environment images (make v); build/ is covered by the top-level .gitignore
+/build-v/

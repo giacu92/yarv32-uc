@@ -158,6 +158,8 @@ module rv32imac_zicsr_zifencei #(
     mem_rsp_t                      peri_rsp;
     // Execute's two LSU ports, before the MMU (wires without SV32_EN).
     mem_req_t                      ex_dreq;
+    mem_req_t                      ex_dcap;
+    wire [1:0]                     fe_inflight;
     mem_rsp_t                      ex_drsp;
     mem_req_t                      ex_preq;
     mem_rsp_t                      ex_prsp;
@@ -189,6 +191,7 @@ module rv32imac_zicsr_zifencei #(
     // than the execute redirect (priority-merged inside fetch).
     wire                           pred_redirect_valid;
     wire            [    XLEN-1:0] pred_redirect_addr;
+    wire                           pred_target_sel;
 
     // Branch predictor lookup (decode -> predictor) + training (execute ->
     // predictor). Decode queries the PHT/RAS for the control-flow instr at the
@@ -281,7 +284,9 @@ module rv32imac_zicsr_zifencei #(
     // -------------------------------------------------------------
     fetch_stage #(
         .IMEM_ADDR_W       (IMEM_ADDR_W),
-        .EXEC_REDIR_INCYCLE(EXEC_REDIR_INCYCLE),
+        // Sv32 puts the MMU's I mux between fetch and the I-mem: keep the
+        // register file off the I-side address there (soc-r8v, D70).
+        .EXEC_REDIR_INCYCLE((SV32_EN != 0) ? 0 : EXEC_REDIR_INCYCLE),
         // S-mode puts M/S delegation between the PLIC and the trap target;
         // keep that cone off the I-side address (soc-r6s, -3.23 ns).
         .TRAP_REDIR_INCYCLE((S_MODE_EN != 0) ? 0 : 1)
@@ -296,12 +301,14 @@ module rv32imac_zicsr_zifencei #(
         .branch_nt_addr_i (ex_branch_nt_addr),
         .pred_valid_i     (pred_redirect_valid),
         .pred_addr_i      (pred_redirect_addr),
+        .pred_sel_i       (pred_target_sel),
         .imem_req_o       (fe_req),
         .imem_rsp_i       (fe_rsp),
         .imem_fault_i     (fe_mmu_fault),
         .imem_fault_pf_i  (fe_mmu_fault_pf),
         .xlate_i          (fe_xlate),
         .fe_fault_pf_o    (fe_fault_pf),
+        .inflight_o       (fe_inflight),
         .bp_push_o        (bp_push_req),
         .bp_push_i        (bp_push_rsp),
         .fe_instr_o       (fe_instr),
@@ -498,6 +505,7 @@ module rv32imac_zicsr_zifencei #(
         .bp_lookup_i          (bp_lookup_rsp),
         .pred_redirect_valid_o(pred_redirect_valid),
         .pred_redirect_addr_o (pred_redirect_addr),
+        .pred_target_sel_o    (pred_target_sel),
         .de_o                 (de_bus),
         .de_pc_o              (de_pc),
         .de_instr_o           (de_instr),
@@ -527,6 +535,7 @@ module rv32imac_zicsr_zifencei #(
         .branch_nt_addr_o    (ex_branch_nt_addr),
         .bp_train_o          (bp_train),
         .mem_req_o           (ex_dreq),
+        .mem_cap_o           (ex_dcap),
         .mem_rsp_i           (ex_drsp),
         .peri_req_o          (ex_preq),
         .peri_rsp_i          (ex_prsp),
@@ -602,6 +611,7 @@ module rv32imac_zicsr_zifencei #(
             .satp_i       (csr_satp),
             .flush_i      (tlb_flush),
             .c_dreq_i     (ex_dreq),
+            .c_dcap_i     (ex_dcap),
             .c_drsp_o     (ex_drsp),
             .c_amo_i      (ex_mem_amo),
             .c_atomic_i   (ex_mem_atomic),
@@ -618,6 +628,7 @@ module rv32imac_zicsr_zifencei #(
             .c_irsp_o     (fe_rsp),
             .c_ifault_o   (fe_mmu_fault),
             .c_ifault_pf_o(fe_mmu_fault_pf),
+            .fe_inflight_i(fe_inflight),
             .i_xlate_o    (fe_xlate),
             .m_ireq_o     (imem_req_o),
             .m_irsp_i     (imem_rsp_i)

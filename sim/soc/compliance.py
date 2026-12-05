@@ -7,22 +7,39 @@ Each sw/compliance/build/<test>/ Harvard pair is merged into one SDRAM image
 differ from the BSRAM list: the SoC is one coherent address space with a real
 fence.i, so rv32ui-fence_i and rv32uc-rvc (case 6 loads from .text) pass here.
 An unexpected pass (XPASS) fails the run, as in the BSRAM target.
+
+COMPLIANCE_ENV=v (`make compliance-v`) runs instead the sw/compliance/build-v/
+images: the rv32u* suites in riscv-tests' own `v` environment, i.e. as U-mode
+programs under Sv32 paging with an S-mode demand-paging handler (see
+sw/compliance/test_v.mk). Each image is already one unified SDRAM hex. It
+needs a core with S_MODE_EN=1 and SV32_EN=1. Those images carry .bss as
+explicit zeros and so run past 16 KiB, which the PROBE shadow's preload would
+reject: they run with +NOPROBE, and the shadow still captures the kernel's
+store to tohost (it mirrors every LSU store to the low 16 KiB).
 """
 import os, re, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SIM = os.path.dirname(HERE)
 BIN = os.environ.get('SOC_BIN', os.path.join(HERE, 'obj_soc', 'Vsim_top'))
-BUILD = os.path.join(SIM, 'sw', 'compliance', 'build')
+VENV = os.environ.get('COMPLIANCE_ENV', 'p') == 'v'
+BUILD = os.path.join(SIM, 'sw', 'compliance', 'build-v' if VENV else 'build')
 XFAIL = {
     'rv32ui-ma_data': '539',  # misaligned load/store traps; the test has no handler
     'rv32mi-pmpaddr': '3',    # no PMP
 }
+if VENV:
+    # In the v env a misaligned access is not delegated (vm.c delegates only
+    # ecall-U and the three page faults), so it reaches entry.S's M-mode
+    # trap_vector -> wtf() -> terminate(841).
+    XFAIL = {'rv32ui-ma_data': '349'}
 # rv32si needs a core built with S_MODE_EN=1 (make compliance VPARAMS=-GS_MODE_EN=1
 # passes S_MODE=1 here). Without S the suite is skipped, not failed.
 S_MODE = os.environ.get('S_MODE', '') not in ('', '0')
 SV32 = os.environ.get('SV32', '') not in ('', '0')
-if S_MODE and not SV32:
+if VENV and not (S_MODE and SV32):
+    sys.exit('compliance-v needs VPARAMS="-GS_MODE_EN=1 -GSV32_EN=1"')
+if S_MODE and not SV32 and not VENV:
     XFAIL['rv32si-dirty'] = '7'   # needs Sv32 (A/D bits): passes with SV32_EN=1
 
 tests = sorted(d for d in os.listdir(BUILD) if os.path.isdir(os.path.join(BUILD, d))
@@ -34,14 +51,20 @@ tmp = tempfile.mkdtemp(prefix='soc_compliance_')
 print(f"{'TEST':26s} {'RESULT':7s} DETAIL")
 for t in tests:
     d = os.path.join(BUILD, t)
-    img = os.path.join(tmp, t + '.hex')
-    r = subprocess.run(['python3', os.path.join(HERE, 'mkimage.py'),
-                        os.path.join(d, 'imem.hex'), os.path.join(d, 'dmem.hex'), img],
-                       capture_output=True, text=True)
-    if r.returncode:
-        print(f'{t:26s} FAIL    image: {r.stderr.strip()}'); nfail += 1; continue
-    env = dict(os.environ, NO_VCD='1', INSTR_LOG='0', PROBE='0x2000', MAX_CYC='2000000')
-    out = subprocess.run([BIN, f'+SINIT={img}', f'+BINIT={os.path.join(HERE, "bootrom_jump0.hex")}'],
+    extra = []
+    if VENV:
+        img = os.path.join(d, 'sdram.hex')
+        extra = ['+NOPROBE']
+    else:
+        img = os.path.join(tmp, t + '.hex')
+        r = subprocess.run(['python3', os.path.join(HERE, 'mkimage.py'),
+                            os.path.join(d, 'imem.hex'), os.path.join(d, 'dmem.hex'), img],
+                           capture_output=True, text=True)
+        if r.returncode:
+            print(f'{t:26s} FAIL    image: {r.stderr.strip()}'); nfail += 1; continue
+    env = dict(os.environ, NO_VCD='1', INSTR_LOG='0', PROBE='0x2000',
+               MAX_CYC='5000000' if VENV else '2000000')
+    out = subprocess.run([BIN, f'+SINIT={img}', f'+BINIT={os.path.join(HERE, "bootrom_jump0.hex")}'] + extra,
                          cwd=SIM, env=env, capture_output=True, text=True, errors='replace').stdout
     cyc = re.search(r'^retired \d+ instructions in (\d+) cycles', out, re.M)
     cyc = cyc.group(1) if cyc else '?'

@@ -1518,3 +1518,35 @@ flow, not the design:
   29 / 1 both phases. Next: register the I request at the cache input (the
   cache's own `cache_accept` / slot bookkeeping is the common end of the
   r13v and r16v paths).
+
+### Cache input register (option A), soc-r17v (2026-12-06)
+- Cache submodule `ba47452` (`m6-burst`): the request is registered at the
+  cache input (`in_q` / `in_v_q` / `in_byp_q`, loaded every cycle, valid on
+  `cache_accept[0]`), so `cache_accept` and the slot bookkeeping no longer
+  sit at the end of the fetch -> cache handshake. Uncached requests
+  (`in_nc`) are held off the fast readies; `fi_drained` waits for `in_v_q`.
+- Sim (SoC, both SDRAM phases): regress 29 / 1 skipped with S + SV32 and
+  with S off, compliance 81 + 2, riscv-tests `v` env 60 + 1 xfail. CoreMark
+  on the SoC identical on both pins (611 504 cyc/iter, crc 0xfcaf). Only
+  uncached fetch is slower: SD loader +9%, UART loader +0.14%,
+  `soc_torture` +2.1%.
+- **soc-r17v** (S + SV32, `SV32_PRED_INCYCLE = 1`, cache `ba47452`): worst
+  setup **+0.280 ns** (r13v / r14v +0.079), hold +0.316, BSRAM unchanged.
+  **The cache is gone from the 25 worst paths.** All start at fetch
+  `head_q[1]` / `head_q[2]` and end at decode `de_q.exception_tval[*]` /
+  `de_q.exception` / `de_q.illegal` or at fetch `req_pc_q[*]`, i.e. the
+  buffer head through the decoder cone, the same limiter as the frozen
+  BSRAM build.
+- Board: the first boot (r17a) **failed** with no ack for frame 0 and binary
+  garbage on the UART. Not the design: a control run of soc-r13v with the
+  same script passed, and a probe on r17v answered `K` to continuation
+  frames of 16 B to 256 KiB and `E` to a bad CRC. Cause: `yboot.py
+  --no-wait` starts sending right after SRAM programming, while the
+  bootrom is still probing for an SD card (no card: up to ~1.5 s). The
+  slower uncached fetch stretches that probe, the head of frame 0 was lost,
+  the loader parsed a wrong header and wrote the payload to a wrong
+  address (the garbage was kernel bytes landing on the UART). The board
+  script now waits 3 s after programming before starting yboot; with it
+  r17v boots to `/ #` three times in a row (r17b-d, 164 s each from
+  programming to prompt).
+  **Rule: `--no-wait` is only safe once the loader is at its `Y` prompt.**

@@ -34,13 +34,13 @@ import rv32_pkg::*;
  * the documented exception to the *_i/_o convention; renaming one silently
  * disconnects the SDRAM.
  *
- * SPI FLASH (NG-4, open). The M9 loader reads its frame from SPI flash at
+ * SPI FLASH (superseded by the SD card, D42). The M9 loader reads its frame from SPI flash at
  * 2 MiB, then falls back to the UART. Whether the on-board configuration
  * flash can be reached from fabric (MSPI pins as user IO) is not settled by
  * any documentation in this repo, so the SPI master stays on the same free
  * header pins as top_module (27-30, see linux_soc.cst). Boot over UART works
- * either way; flash boot needs an external SPI NOR on those pins until NG-4
- * is closed.
+ * either way; flash boot would need an external SPI NOR on those pins; D42
+ * moved the boot medium to the microSD card instead.
  *
  * Naming: ports *_i/_o (except the SDRAM ports above); internals no prefix;
  * instances u_*.

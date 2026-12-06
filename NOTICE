@@ -1,0 +1,12 @@
+YARV32-uC
+Copyright 2026 giacu92
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party components keep their own licenses and are not covered by the
+LICENSE file at the top of this repository:
+  - sim/sw/coremark/eembc/            EEMBC CoreMark (its own LICENSE.md)
+  - sim/sw/dhrystone/sifive/          Dhrystone, SiFive port (see its LICENSE)
+  - sim/sw/compliance/riscv-tests/    riscv-tests (BSD-3-Clause)
+  - sim/cosim/riscv-isa-sim/          Spike (BSD-3-Clause)
+  - src/sub/                          git submodules, each under its own license

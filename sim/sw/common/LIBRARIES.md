@@ -1,585 +1,245 @@
-# Firmware libraries (sim/sw/common)
+# Firmware libraries (`sim/sw/common`)
 
-A small Arduino-flavoured C library set for the core's peripherals. All
-headers are header-only: everything is `static`, there is no `.c` file to
-add and no dependency between them except where noted. Include them from
-any firmware built with `sw_build.mk` (`-I` is already set).
+Header-only C drivers for the core's peripherals and a few external devices.
+Everything is `static`; include from any firmware built with `sw_build.mk`
+(the `-I` is already set).
 
-Style, common to all of them:
+Conventions:
 
-- **Polling, not interrupts, by default.** Every blocking wait is a busy
-  loop. Each library exposes optional IRQ plumbing, but nothing arms an
-  interrupt unless you call the `*_irq_enable`-style functions.
-- **No malloc, no libc.** Everything works in the freestanding
-  `-nostdlib` build; `bmp280.h` even carries its own 64-bit arithmetic
-  because libgcc is not linked.
-- **One core-clock assumption.** The `*_CORE_HZ` defaults are 50 MHz
-  (the shipping rPLL clock). Override with `-DXXX_CORE_HZ=...` if that
-  ever changes; the `*_hz()` init functions are the ones that need it.
-- **Include order matters only for `sys.h`** (see below): include it in
-  exactly one translation unit per program.
+- **Polling by default.** Every wait is a busy loop. Interrupt plumbing exists
+  but nothing is armed unless you call an `*_irq_enable`-style function.
+- **Freestanding.** No malloc, no libc, no libgcc (`bmp280.h` carries its own
+  64-bit arithmetic).
+- **50 MHz core clock** is assumed by every `*_hz()` init; override with
+  `-DXXX_CORE_HZ=...` (`TIMER_CORE_HZ`, etc.).
+- **`sys.h` (and so `plic.h`) belongs in exactly one translation unit** — it
+  defines the ISR table and the mtvec entry.
 
-Peripheral base addresses (from `rv32_pkg.sv`):
+| Peripheral | Base | Header | On this branch's `sim_top` |
+|---|---|---|---|
+| UART (16550) | `0x1000_0000` | `uart.h` | yes |
+| I2C | `0x1000_5000` | `i2c.h` | no (block not in the current tops) |
+| SPI | `0x1000_6000` | `spi.h` | yes (MISO = MOSI) |
+| GPIO | `0x1000_7000` | `gpio.h` | yes (pins looped back) |
+| FFT | `0x1000_A000` | `fft.h` | no (block not in the current tops) |
+| I2S | `0x1000_C000` | `i2s.h` | no (block not in the current tops) |
+| CLINT | `0x1001_0000` | `timer.h` | yes |
+| PLIC (SiFive) | `0x1040_0000` | `plic.h` | yes |
 
-| Peripheral | Base        | Header    |
-|------------|-------------|-----------|
-| UART       | 0x1000_0000 | `uart.h`  |
-| CLINT      | 0x1000_1000 | `timer.h` |
-| MSIP       | 0x1000_3000 | —         |
-| I2C        | 0x1000_5000 | `i2c.h`   |
-| SPI        | 0x1000_6000 | `spi.h`   |
-| GPIO       | 0x1000_7000 | `gpio.h`  |
-| PLIC       | 0x1000_8000 | `plic.h`  |
-| FFT        | 0x1000_A000 | `fft.h`   |
-| I2S        | 0x1000_C000 | `i2s.h`   |
+Device drivers on top: `w25q.h`, `mcp3208.h` (SPI); `ssd1306.h`,
+`ssd1306_text.h`, `ds3231.h`, `bmp280.h` (I2C). None of the devices is
+modelled in the sim (the I2C slave model went with the I2C block, which the current tops do not instantiate).
 
-Device drivers sit on top of those: `bmp280.h`, `ds3231.h`, `ssd1306.h`
-(+ `ssd1306_text.h` for a font) and `w25q.h` over I2C/SPI, and
-`mcp3208.h` for the SPI ADC.
+## Core
 
----
+### `uart.h` — console
 
-## uart.h
+| Function | |
+|---|---|
+| `uart_putc(c)`, `uart_puts(s)` | blocking on `LSR.THRE` |
+| `uart_getc()` | blocking on `LSR.DR` |
+| `uart_put_hex32(v)` | prints `0x0000600D` |
 
-The serial console: 115200 8N1 on the board. Nothing to init — the
-peripheral is usable out of reset (BAUDDIV is preset by the top that
-instantiates it).
+No init: the 16550's divisor resets to 115200 at 50 MHz. Registers are
+`UART_RBR`/`THR`/`IER`/`IIR`/`FCR`/`LCR`/`MCR`/`LSR`/`MSR`/`SCR` at
+`UART_BASE + 4*i`. `-DUART_TX_PACED=1` replaces the TX poll with a delay
+longer than a frame (board diagnostic: "FIFO full" vs "poll never returned").
+
+### `sys.h` — CSRs and trap dispatch
+
+| Function | |
+|---|---|
+| `sys_mstatus()`, `sys_mie()`, `sys_mip()`, `sys_mcause()`, `sys_mepc()`, `sys_mtval()`, `sys_mtvec()` | CSR reads |
+| `sys_irq_global_enable/disable()` | `mstatus.MIE` |
+| `sys_irq_source_enable/disable(mask)` | `mie` bits: `SYS_MIE_MEIE`/`MTIE`/`MSIE` |
+| `sys_isr_install()` | point `mtvec` (direct) at the dispatcher; call once first |
+| `sys_interrupt_attach/detach(code, fn)` | handler per cause: `SYS_MCAUSE_MEI`/`MTI`/`MSI` |
+| `sys_isr_set_unhandled(fn)` | hook for any trap without a handler |
+| `sys_cause_is_interrupt(mc)`, `sys_cause_code(mc)` | decode `mcause` |
+| `sys_cycle()`, `sys_instret()` | low 32 bits (~86 s wrap at 50 MHz) |
+| `sys_wfi()` | sleep until an enabled interrupt is pending |
+
+Handlers are plain C functions; the entry carries the `interrupt("machine")`
+attribute. Without a handler or hook, an unexpected interrupt masks `MIE` and
+returns (fires once); an unhandled synchronous trap re-faults. CSR reads are
+registered: a read reflects the previous cycle.
+
+### `timer.h` — delays and the CLINT timer
+
+| Function | |
+|---|---|
+| `delay_us(us)`, `delay_ms(ms)` | busy wait on `mcycle`, wrap-safe |
+| `micros()`, `millis()` | 32-bit, wrap ~86 s |
+| `timer_mtime()` | 64-bit `mtime` |
+| `timer_arm_us(us)` | `mtimecmp = mtime + us`, written hi=all-ones / lo / hi (no spurious match) |
+| `timer_cancel()`, `timer_pending()` | disarm; read `mip.MTIP` |
+| `timer_irq_enable/disable()` | `mie.MTIE` |
+
+`CLINT_MSIP` (`+0x0`) is the software interrupt. MTIP stays pending until the
+handler re-arms or cancels.
+
+### `plic.h` — external interrupts (SiFive PLIC)
+
+| Function | |
+|---|---|
+| `plic_enable(src)` / `plic_disable(src)` | priority 1 + enable bit (threshold 0) / clear both |
+| `plic_attach(src, fn)` / `plic_detach(src)` | per-source handler; hooks the MEI dispatcher |
+| `plic_claim()` / `plic_complete(src)` | raw gateway access |
+| `plic_pending()` | pending bits |
+
+Source IDs: `PLIC_SRC_UART`=1, `SPI`=3, `GPIO`=4 (`I2C`=2, `FFT`=5, `I2S`=6
+reserved for blocks not in the current tops). **Everything resets to 0**: a source interrupts only after
+`plic_enable()`. The dispatcher claims, calls your handler, and completes;
+your handler must still service the source (drop its line), or it re-pends
+right after the complete.
+
+## Buses and pins
+
+### `gpio.h`
+
+| Function | |
+|---|---|
+| `gpio_pin_mode(pin, GPIO_INPUT/GPIO_OUTPUT)` | direction |
+| `gpio_digital_write(pin, v)`, `gpio_digital_read(pin)` | one pin |
+| `gpio_write_all(mask)`, `gpio_read_all()` | all pins |
+| `gpio_int_arm(pin, type)`, `gpio_int_disarm(pin)` | `GPIO_INT_RISE`/`FALL`/`BOTH`; arm does retype → W1C → enable in that order |
+| `gpio_int_status()`, `gpio_int_clear(mask)` | sticky status, W1C (the "service" that drops the line) |
+| `gpio_int_config/enable/disable` | the pieces of `arm` |
+
+Use `gpio_int_arm`, not the pieces: out of reset the type is level-high and
+the pulled-up pins read 1, so `INT_STATUS` starts all-ones and only clears
+after the pin is retyped.
+
+### `spi.h` — master, modes 0-3, manual CS
+
+| Function | |
+|---|---|
+| `spi_begin_hz(hz, mode)`, `spi_begin(core_hz, hz, mode)` | init |
+| `spi_select()`, `spi_deselect()` | CS low / high |
+| `spi_transfer(b)`, `spi_transfer_buf(tx, rx, n)` | full duplex (up to 16 bytes in flight) |
+| `spi_send(buf, n)`, `spi_read(buf, n)` | write-only / read-only (clocks `0xFF`) |
+| `spi_transfer16/32`, `spi_send16/32`, `spi_read16/32` | MSB-first helpers |
+| `spi_irq_flags/clear/enable` | IRQ plumbing |
 
 ```c
-#include "uart.h"
-
-uart_puts("hello\r\n");
-char c = uart_getc();   /* blocking */
-uart_put_hex32(0x600D); /* prints 0x0000600d */
-```
-
-`STATUS` polling only; the FIFOs (16 deep each way) are behind the
-functions. There is no IRQ API here — for the MEIP-through-UART example
-see `sim/sw/peri/uart_echo`.
-
-## i2c.h
-
-I2C master, Arduino-`Wire`-like but with the register model made explicit.
-
-```c
-#include "i2c.h"
-
-i2c_begin_hz(100000);                    /* 100 kHz standard bus */
-
-unsigned char who;
-i2c_read_reg(0x50, 0x00, &who);          /* one register */
-
-i2c_write_reg(0x50, 0x00, 0xAB);         /* one register */
-
-unsigned char buf[4];
-i2c_write_regs(0x50, 0x00, src, 4);      /* burst write, pointer auto-inc */
-i2c_read_regs(0x50, 0x00, buf, 4);       /* set-pointer + repeated-START read */
-
-i2c_read(0x50, buf, 8);                  /* raw read, no register phase */
-i2c_write(0x50, buf, 8);                 /* raw write, any length */
-
-i2c_probe(0x68);                         /* I2C_OK if a device ACKs */
-```
-
-All transactions return `I2C_OK` (0) or `I2C_ERR_NACK` (-1) /
-`I2C_ERR_ARB` (-2). A NACKed write is aborted to STOP with the TX FIFO
-drained, so the next transaction starts clean. Writes longer than the
-16-byte TX FIFO work: bytes are fed while the engine drains them.
-
-In the sim, a register-file slave model answers at address 0x50
-(`sim/i2c_slave_model.sv`, 16 registers, first byte = pointer). The
-oracles `sim/sw/peri/i2c_reg` (register model) and `sim/sw/peri/i2c_scan`
-(bus scanner) exercise all of this end-to-end.
-
-## spi.h
-
-SPI master, mode 0-3, caller-owned CS.
-
-```c
-#include "spi.h"
-
-spi_begin_hz(1000000, 0);   /* 1 MHz, mode 0 */
-
-spi_select();               /* CS low (plain register bit, not automatic) */
-unsigned char echo = spi_transfer(0xA5);  /* one byte full-duplex */
-spi_deselect();             /* CS high */
-
-unsigned char out[40], in[40];
+spi_begin_hz(1000000, 0);
 spi_select();
-spi_transfer_buf(out, in, 40);  /* runs at wire speed, up to 16 in flight */
+unsigned int id = spi_read32();
 spi_deselect();
-
-spi_send(out, 8);           /* write-only */
-spi_read(in, 8);            /* read-only: clocks 0xFF fillers */
-
-unsigned int id = spi_read32();          /* MSB-first helpers */
 ```
 
-The engine is free-running: one RX byte per TX byte, so a "read" is a
-write of 0xFF fillers. CS framing is deliberately manual — wrap one
-device transaction in `select`/`deselect` and make as many transfers as
-you like in between. In the sim, MISO is looped to MOSI
-(`sim_top.sv`); the oracle is `sim/sw/peri/spi_loop`.
+### `i2c.h` — master
 
-## gpio.h
+| Function | |
+|---|---|
+| `i2c_begin_hz(scl_hz)` | init (100000 / 400000) |
+| `i2c_read_reg(a, r, &v)`, `i2c_write_reg(a, r, v)` | one register |
+| `i2c_read_regs(a, r, buf, n)`, `i2c_write_regs(a, r, buf, n)` | burst, repeated-START read |
+| `i2c_read(a, buf, n)`, `i2c_write(a, buf, n)` | raw, any length |
+| `i2c_probe(a)` | `I2C_OK` if a device ACKs |
+| `i2c_irq_flags/clear/enable` | IRQ plumbing |
 
-Push-pull GPIO with edge/level interrupts, Arduino-pin-style.
+Returns `I2C_OK` (0), `I2C_ERR_NACK` (-1) or `I2C_ERR_ARB` (-2). A NACKed
+write is aborted to STOP with the TX FIFO drained.
 
-```c
-#include "gpio.h"
+## Coprocessors
 
-gpio_pin_mode(0, GPIO_OUTPUT);
-gpio_digital_write(0, 1);
-gpio_pin_mode(1, GPIO_INPUT);
-int v = gpio_digital_read(1);
+### `fft.h` — radix-2 Q15 FFT, 4..1024 points
 
-/* Interrupts: ALWAYS use gpio_int_arm, never the pieces separately.
- * Out of reset INT_TYPE is level-high and the (pulled-up) pins read 1,
- * so INT_STATUS starts all-ones; arm() retypes the pin, W1Cs the stale
- * bit, then enables -- in that order, or the line never clears. */
-gpio_int_arm(0, GPIO_INT_RISE);
-unsigned int st = gpio_int_status();
-gpio_int_clear(0x1);        /* W1C: the service that drops the line */
-gpio_int_disarm(0);
-```
+| Function | |
+|---|---|
+| `fft_begin(log2n)` | size, 1/N scaling, forward |
+| `fft_set_scale(mask)`, `fft_set_inverse(on)` | per-stage /2 mask; inverse |
+| `fft_transform_real(in, re, im)`, `fft_transform(...)` | one-shot: fill, start, wait, swap, read |
+| `fft_fill_real(x, n)`, `fft_fill(re, im, n)`, `fft_write*`, `fft_clear(n)` | write the CPU buffer |
+| `fft_start()`, `fft_wait()`, `fft_swap()` | launch + swap buffers / wait / swap without launch |
+| `fft_read_all(re, im, n)`, `fft_read*` | read results |
+| `fft_power(k)`, `fft_mag(k)`, `fft_peak_bin(a, b)`, `fft_bin_hz(k, fs, n)` | analysis (`fft_mag` ≈ max + 3·min/8, within 6.8%) |
+| `fft_irq_enable/disable/clear/pending()` | DONE → PLIC source 5 |
 
-The board exposes 4 header pins (`gpio_io[3:0]`, pulled up). In the sim
-the pins are looped back with pull-up semantics, so firmware can drive
-and read its own edges — that is what `sim/sw/peri/plic_gpio` does
-end-to-end through the PLIC.
-
-## sys.h
-
-CSR access and the interrupt-vector dispatcher. **Include it in exactly
-one `.c` file per program** (it defines `static` state: the ISR table and
-the entry trampoline).
-
-```c
-#include "sys.h"
-
-sys_irq_global_enable();            /* mstatus.MIE */
-
-sys_interrupt_attach(SYS_MCAUSE_MEI, my_isr);   /* direct-mode mtvec */
-sys_interrupt_detach(SYS_MCAUSE_MEI);
-
-unsigned int cause = sys_cause_code(mcause);
-if (sys_cause_is_interrupt(mcause)) { ... }
-
-sys_cycle();                        /* mcycle (32-bit: wraps ~86 s @ 50 MHz) */
-sys_wfi();                          /* sleep until an enabled interrupt */
-```
-
-`sys_isr_entry` saves nothing beyond what hardware gives you (mepc,
-mcause, mstatus are automatic); it dispatches on the mcause code to
-`sys_isr_tab`, and an unhandled cause calls `sys_isr_unhandled` if you
-set one (`sys_isr_set_unhandled`) — otherwise it masks MIE and returns,
-so an unexpected interrupt happens exactly once. Handlers are plain C
-functions; the `interrupt("machine") aligned(4)` attribute that the ABI
-wants is applied by the header — do not add it again.
-
-Note the core's CSR read is registered: a CSR read returns the previous
-cycle's value, so `sys_cycle()` twice in a row is the reliable way to
-time a single cycle.
-
-## timer.h
-
-Two unrelated things share this header: the CLINT wall-clock timer and
-`delay`-style spin waits.
-
-```c
-#include "timer.h"
-
-delay_ms(100);                  /* busy wait on mcycle, wrap-safe */
-unsigned int us = micros();     /* 32-bit: wraps ~86 s @ 50 MHz */
-unsigned int ms = millis();
-
-timer_arm_us(1000);             /* mtimecmp = mtime + 1000 us (safe order) */
-timer_irq_enable();             /* mie.MTIE; then trap on MTIP */
-if (timer_pending()) { ... }    /* mip.MTIP */
-timer_cancel();
-```
-
-`timer_arm_us` writes mtimecmp high=0xFFFFFFFF, then low, then the real
-high — the order that avoids a spurious compare against a half-written
-comparator. `mtime` is 64-bit and does not wrap.
-
-## plic.h
-
-The external-interrupt cause/claim layer over the PLIC. Needs `sys.h`
-(so: one TU, and include `sys.h` first or let it pull it in).
-
-```c
-#include "plic.h"
-
-/* Source IDs: PLIC_SRC_UART=1, PLIC_SRC_I2C=2, PLIC_SRC_SPI=3,
- * PLIC_SRC_GPIO=4, PLIC_SRC_FFT=5 (rv32_pkg.sv). */
-plic_attach(PLIC_SRC_UART, uart_rx_isr);
-sys_irq_global_enable();        /* after attaching */
-
-/* Inside the ISR: CLAIM is side-effect-free; "claim = complete" is your
- * service routine dropping the source's line (e.g. gpio_int_clear, or
- * draining a FIFO). Claim without service = livelock: you re-take the
- * same interrupt forever. */
-unsigned int src = plic_claim();
-```
-
-`plic_attach` hooks one dispatcher at mcause MEI; it claims once per
-entry, calls your handler, and lets anything still pending re-take after
-`mret`. `plic_detach(src)` removes the handler. MSIP/MTIP do not pass
-through the PLIC — they are CLINT-direct.
-
-## fft.h
-
-The FFT coprocessor: radix-2 decimation-in-frequency, signed Q15 complex,
-4 to 1024 points, one butterfly per cycle. Samples live in the
-peripheral's own BSRAM, not in D-mem.
-
-One-shot, ping-pong hidden:
-
-```c
-#include "fft.h"
-
-short win[256], re[256], im[256];
-
-fft_begin(8);                       /* 256 points, 1/N scaling, forward */
-fft_transform_real(win, re, im);    /* fill, start, wait, swap, read */
-
-unsigned int k = fft_peak_bin(1, 128);          /* skip DC, skip the mirror */
-unsigned int hz = fft_bin_hz(k, 48000, 256);    /* bin -> Hz */
-```
-
-**Streaming, and the order is not negotiable.** There are two sample
-buffers and you only ever see one. `fft_start()` hands the buffer you
-filled to the engine *and* hands you back the one holding the PREVIOUS
-result, so the loop body is **wait, start, read, fill** — reading after
-filling loses the result, filling before starting overwrites it:
+Streaming uses two ping-pong buffers; `fft_start()` hands your filled buffer
+to the engine and gives you back the previous result, so the loop order is
+fixed — **wait, start, read, fill**:
 
 ```c
 fft_begin(8);
-fft_fill_real(frame_a, 256);
-fft_start();                    /* prime: engine has A */
-fft_fill_real(frame_b, 256);    /* fill B while A transforms */
-
+fft_fill_real(a, 256); fft_start();     /* prime */
+fft_fill_real(b, 256);
 for (;;) {
-    fft_wait();                 /* the frame in flight is done */
-    fft_start();                /* launch the one just filled */
-    fft_read_all(re, im, 256);  /* ... and read the previous result */
-    fft_fill_real(next, 256);   /* into the buffer just freed */
+    fft_wait(); fft_start();
+    fft_read_all(re, im, 256);
+    fft_fill_real(next, 256);
 }
 ```
 
-`fft_swap()` drains the last frame without launching another transform.
+Output is in natural order; every write saturates. Cost `(LOG2N + odd) ×
+(N/2 + 4)` cycles (~103 µs at N = 1024); for large N the MMIO fill costs more
+than the transform. Example: `sim/sw/peri/fft`.
 
-Numbers: Q15 throughout (-1.0 = -32768, +1.0-2^-15 = 32767). `SCALE`
-divides by 2 after each stage; the all-ones default is 1/N overall and
-cannot overflow, and every write saturates rather than wrapping. A real
-cosine of amplitude A at bin k comes back as A/2 at k and A/2 at N-k.
-Output order is natural — no bit-reversal to undo. `fft_power()` is exact
-(re²+im²); `fft_mag()` is the sqrt-free max+3·min/8 approximation, within
-6.8%, good for peak picking and not for calibrated measurement.
+### `i2s.h` — I2S receiver, slave or master
 
-Cost: `(LOG2N + odd) × (N/2 + 4)` cycles — about 21 µs for 256 points and
-103 µs for 1024 at 50 MHz. For large N the MMIO **fill** costs more than
-the transform, so budget that first.
-
-DONE raises PLIC source 5; `fft_irq_enable()` arms it and
-`fft_irq_clear()` is what completes it (the PLIC's CLAIM read is
-side-effect-free, so a handler that skips it re-takes forever). Worked
-example: `sim/sw/peri/fft`.
-
-## i2s.h
-
-The I2S receiver. Receive only, in either clock role.
-
-Listening to a device that clocks the bus itself (the reset state):
+| Function | |
+|---|---|
+| `i2s_begin(wlen, chan, fmt)` | `I2S_WLEN_8/16/24/32`, `I2S_CHAN_STEREO/LEFT/RIGHT`, `I2S_FMT_I2S/LJ` |
+| `i2s_master_hz(fs, slot)` → actual fs | generate BCLK/LRCK; `i2s_master_off()` |
+| `i2s_read(&s)` → channel or -1 | non-blocking; `i2s_read_wait`, `i2s_read_buf`, `i2s_read_frame(&l, &r)` |
+| `i2s_level()`, `i2s_available()`, `i2s_flush()` | FIFO state |
+| `i2s_overrun()`, `i2s_overrun_clear()` | sticky overrun |
+| `i2s_set_watermark(n)`, `i2s_irq_enable(rx, ovr)` | level IRQ while level ≥ n → PLIC source 6 |
+| `i2s_pin_levels()`, `i2s_end()` | debug; disable |
 
 ```c
-#include "i2s.h"
-
-int l, r;
-
-i2s_begin(I2S_WLEN_24, I2S_CHAN_STEREO, I2S_FMT_I2S);
-i2s_flush();                    /* start from "whatever arrives now" */
-
-for (;;) {
-    i2s_read_frame(&l, &r);     /* a frame-aligned pair, sign-extended */
-    ...
-}
+unsigned int fs = i2s_master_hz(15625, 32);   /* INMP441: clock it ourselves */
+i2s_begin(I2S_WLEN_24, I2S_CHAN_LEFT, I2S_FMT_I2S);
 ```
 
-Driving a microphone that cannot clock itself — an INMP441, say, which has
-no oscillator and is an I2S slave like this peripheral, so with both sides
-listening nothing ever happens:
-
-```c
-unsigned int fs = i2s_master_hz(15625, 32);   /* BCLK 1 MHz, 64-BCLK frame */
-
-i2s_begin(I2S_WLEN_24, I2S_CHAN_LEFT, I2S_FMT_I2S);   /* L/R tied low */
-
-int s;
-i2s_read_wait(&s);              /* the mic now answers our clock */
-```
-
-**Check what `i2s_master_hz()` returns, and build the rest of the signal
-chain on that, not on what you asked for.** Only rates that divide the core
-clock exactly are reachable: from 50 MHz with a 64-BCLK frame the set is
-`390625/(DIV+1)` Hz, which is an integer only when `DIV+1` is a power of
-five — so **15625 Hz is the one usable audio rate and 16000 Hz is not
-reachable at all**. Asking for 16000 silently gives 15625.
-
-Words come back **sign-extended to 32 bits** whatever WLEN says, so a
-24-bit sample is a normal negative `int` when it should be. `i2s_read()`
-returns the channel (`I2S_CH_LEFT` / `I2S_CH_RIGHT`) and -1 when the FIFO
-is empty; `i2s_read_wait()` spins for one, `i2s_read_buf()` for many, and
-`i2s_read_frame()` discards words until it can return a left/right pair.
-Single-channel work is cheaper at the receiver than at the CPU: with
-`I2S_CHAN_LEFT` the right words are dropped before the FIFO, so the same
-16 entries hold twice as many frames.
-
-**The FIFO is 16 words, and that is the real constraint.** At 48 kHz
-stereo it fills in 167 µs (about 1 ms at the 15625 Hz mono rate above), so a polling loop that goes away for longer
-than that loses samples — `i2s_overrun()` is the sticky record of it, and
-`i2s_overrun_clear()` the acknowledgement. The interrupt path is the
-alternative: `i2s_set_watermark(n)` plus `i2s_irq_enable(1, 0)` raises
-PLIC source 6 while `RX_LEVEL ≥ n`. Note that this one is a **level**, not
-a latched flag — servicing it means draining the FIFO below the watermark,
-and a handler that drains fewer words is simply re-entered rather than
-left with a full FIFO and a cleared flag.
-
-Clock ratio, the thing that breaks first on an unusual setup:
-`f(core) ≥ 4 × f(BCLK)`, because the receiver oversamples the bus in the
-core domain instead of clocking off BCLK. 12.5 MHz at 50 MHz, against
-3.072 MHz for a 48 kHz / 32-bit / stereo frame. Master mode meets it by
-construction; it only binds on an external master.
-
-Framing is `I2S_FMT_I2S` (WS changes one BCLK before the MSB) or
-`I2S_FMT_LJ` (MSB on the WS edge), WS low = left. Padding bits between the
-end of a word and the next WS transition are discarded, so the slot length
-never has to be configured — a 24-bit word works in a 32- or 64-BCLK slot
-with the same settings. If a link is silent, `i2s_pin_levels()` read twice
-says whether the master is clocking at all. Worked example:
-`sim/sw/peri/i2s`.
-
-## mcp3208.h
-
-MCP3208 (12-bit) / MCP3008 (10-bit) SPI ADC. Same framing for both; set
-`MCP3208_BITS` to 10 before including for the smaller part.
-
-```c
-#include "mcp3208.h"
-
-mcp3208_begin(1000000);              /* 1 MHz SCLK, SPI mode 0 */
-
-unsigned int code = mcp3208_read(0);     /* raw, 0..MCP3208_MAX */
-int          s    = mcp3208_centred(0);  /* signed, -2048..+2047 */
-```
-
-Each read is its own select/transfer/deselect -- the part needs CS to
-rise between conversions. **The part is unipolar**: an audio signal has
-to be biased to Vref/2 outside the chip or the whole negative half is
-lost, and `mcp3208_centred()` only removes the mid-scale code, not the
-residual DC of a real bias network. `mcp3208_read_diff(pair)` does the
-pseudo-differential pairs. Datasheet speed limits are real and fail
-quietly: exceeding them returns codes that have not finished converting,
-so `mcp3208_begin()` makes the SCLK an explicit argument.
-
-## ssd1306_text.h
-
-Text for the OLED. Include it **instead of** `ssd1306.h` -- it pulls the
-driver in, and it is separate only because the font costs ~300 bytes of
-rodata that a graphics-only program should not pay.
-
-```c
-#include "ssd1306_text.h"
-
-ssd1306_text(0, 0, "TUNER", 1);                /* 6x8 cells */
-ssd1306_text_scaled(2, 16, "E2", 2, 1);        /* double height */
-ssd1306_int(60, 0, -12, 4, 1, 1);              /* right-aligned in 4 cells */
-ssd1306_fixed(0, 24, 8241, 2, 1, 1);           /* prints "82.41" */
-unsigned int w = ssd1306_text_width("IN TUNE", 1);   /* for centring */
-```
-
-5x7 glyphs in a 6x8 cell, so 21x8 characters on a 128x64 panel (10x4 at
-scale 2). **ASCII 0x20..0x5A only -- no lowercase**; anything outside the
-range renders as a space rather than as garbage, so a stray byte cannot
-walk off the table. `ssd1306_fixed` is integer-only decimal: there is no
-FPU and no libc here.
+**Use the rate `i2s_master_hz` returns**: only exact divisors of the core clock
+are reachable (15625 Hz yes, 16000 Hz no). Samples are sign-extended to 32
+bits. The FIFO is 16 words (~1 ms at 15625 Hz mono), so a polling loop must
+come back faster than that. External masters need `f(core) ≥ 4·f(BCLK)`.
+Example: `sim/sw/peri/i2s`.
 
 ## Device drivers
 
-Four device headers, all on top of `i2c.h`/`spi.h`. They are
-compile-tested and logic-checked (the BMP280 compensation is verified
-bit-exact against the Bosch reference formula) but there is **no device
-model in the sim** — exercise them on the board, or against the slave
-model where the register model happens to match.
+| Header | Main calls | Notes |
+|---|---|---|
+| `w25q.h` (SPI NOR) | `w25q_begin_hz`, `w25q_present`, `w25q_jedec_id`, `w25q_read`, `w25q_write`, `w25q_erase_sector/block32k/block64k/chip` | write splits at pages and blocks until done; programming only clears bits, erase is ≥ 4 KiB |
+| `mcp3208.h` (SPI ADC) | `mcp3208_begin(hz)`, `mcp3208_read(ch)`, `mcp3208_centred(ch)`, `mcp3208_read_diff(pair)` | `-DMCP3208_BITS=10` for MCP3008; unipolar, bias audio to Vref/2 |
+| `ssd1306.h` (128×64 OLED) | `ssd1306_begin(0x3C)`, `ssd1306_clear`, `_pixel`, `_line`, `_rect`, `_fill_rect`, `ssd1306_update()`, `ssd1306_update_page(p)` | 1 KiB framebuffer; see below |
+| `ssd1306_text.h` | `ssd1306_text`, `_text_scaled`, `_int`, `_fixed`, `_text_width` | include instead of `ssd1306.h`; 5×7 font, ASCII 0x20-0x5A (no lowercase) |
+| `ds3231.h` (RTC) | `ds3231_time_invalid`, `ds3231_get_time/set_time(struct ds3231_time *)`, `ds3231_get_temp_x4` | binary fields, 24 h, dow 0 = Sunday |
+| `bmp280.h` (pressure) | `bmp280_begin(BMP280_ADDR_A/B)`, `bmp280_measure(&t_x100, &pa)` | forced mode, Bosch integer compensation |
 
-### w25q.h — Winbond SPI NOR flash
+**OLED with a real-time input:** a full `ssd1306_update()` is ~25 ms at
+400 kHz, far longer than a 16-word I2S FIFO. Use `ssd1306_update_page(p)`,
+which sends `SSD1306_CHUNK` (24) bytes at a time and calls
+`ssd1306_yield_fn` between chunks — point it at your FIFO drain — and only
+push pages that changed (`sim/sw/guitar_tuner` does both).
 
-```c
-#include "w25q.h"
-
-w25q_begin_hz(33000000);          /* one clock for read AND program */
-if (!w25q_present()) { ... }      /* JEDEC ID manufacturer == 0xEF */
-unsigned int id = w25q_jedec_id();
-
-w25q_read(0x000000, buf, 256);    /* sequential read, crosses pages */
-
-w25q_erase_sector(0x000000);      /* 4 KiB; sets bits to 1 */
-w25q_write(0x000000, buf, 300);   /* splits at page boundaries itself,
-                                     blocks until done */
-```
-
-Programming can only clear bits (write into erased 0xFF), erase is 4 KiB
-minimum — the driver does not hide either fact.
-
-### ssd1306.h — 128x64 OLED, I2C
+## Recipe: interrupts end to end
 
 ```c
-#include "ssd1306.h"
+#include "plic.h"          /* the only TU including sys.h / plic.h */
+#include "gpio.h"
 
-i2c_begin_hz(400000);             /* these modules take fast mode */
-ssd1306_begin(0x3C);              /* 0x3D if SA0 is strapped high */
-
-ssd1306_clear();
-ssd1306_pixel(64, 32, 1);
-ssd1306_line(0, 0, 127, 63, 1);
-ssd1306_rect(10, 10, 20, 20, 1);
-ssd1306_update();                 /* pushes the 1 KiB framebuffer */
-```
-
-The framebuffer (`ssd1306_fb`, 1024 bytes of the 16 KiB D-mem) is
-page-major; `update()` sends it as one I2C transaction. Commands and
-data are distinguished by the control byte (0x00/0x40), which rides in
-the "register" position of `i2c_write_regs`.
-
-**If the program has a real-time input, do not use `update()` in the
-loop.** A full push is ~25 ms at 400 kHz, and anything feeding a small
-hardware FIFO loses samples for the whole of it — an I2S receiver with 16
-words holds 1 ms. Use `ssd1306_update_page(p)` instead: it sends one page
-in `SSD1306_CHUNK`-byte transactions (24 bytes, ~600 µs) and calls
-`ssd1306_yield_fn` between them, which is where you drain that FIFO.
-
-```c
-ssd1306_yield_fn = my_drain;      /* called between chunks */
-for (p = 0; p < 8; p++)
-    if (page_changed(p))          /* e.g. a 16-bit hash per page */
-        ssd1306_update_page(p);
-```
-
-Two separate wins: chunking bounds how long any single transfer holds the
-CPU, and pushing only changed pages means static furniture goes out once
-(`sim/sw/guitar_tuner` does both). `update()` and `update_page()` can be
-mixed freely — each sets its own address window.
-
-### ds3231.h — RTC
-
-```c
-#include "ds3231.h"
-
-if (ds3231_time_invalid()) {      /* first fit of the battery: time lost */
-    struct ds3231_time t = { 30, 45, 13, 6, 14, 9, 26 };
-    ds3231_set_time(&t);
-}
-
-struct ds3231_time now;
-ds3231_get_time(&now);            /* binary fields, 24h, dow 0=Sunday */
-
-int quarter_c = ds3231_get_temp_x4(0);   /* chip temp, 0.25 C steps */
-```
-
-BCD conversion is internal; the struct is plain numbers.
-
-### bmp280.h — barometric sensor
-
-```c
-#include "bmp280.h"
-
-i2c_begin_hz(400000);
-if (bmp280_begin(BMP280_ADDR_A))   /* 0x76; try _B (0x77) on failure */
-    bmp280_begin(BMP280_ADDR_B);
-
-int t_x100;                        /* 0.01 C steps */
-unsigned int pa;
-bmp280_measure(&t_x100, &pa);      /* forced mode: one shot, waits, both */
-```
-
-One measurement per call (forced mode). Temperature must be compensated
-before pressure — `bmp280_measure` does that for you; only split
-`bmp280_comp_temp_x100` / `bmp280_comp_pressure_pa` yourself if you are
-caching `t_fine`. No FPU and no libgcc: the Bosch integer algorithm runs
-on the driver's own 64-bit multiply/divide.
-
----
-
-## Recipes
-
-**Poll everything (simplest):**
-
-```c
-uart_init();
-i2c_begin_hz(100000);
-spi_begin_hz(1000000, 0);
-/* ... loop on i2c_read_regs / spi_transfer ... */
-```
-
-**Interrupts, the full stack:**
-
-```c
-/* one.c — the ONLY file including sys.h / plic.h */
-#include "plic.h"
-
-/* plic_attach handlers take the source ID the dispatcher claimed. */
 static void gpio_isr(unsigned int src)
 {
     (void)src;
-    if (gpio_int_status() & 0x1)
-        gpio_int_clear(0x1);      /* service = drop the line */
+    gpio_int_clear(gpio_int_status());   /* service = drop the line */
 }
 
 int main(void)
 {
+    sys_isr_install();
     gpio_int_arm(0, GPIO_INT_RISE);
     plic_attach(PLIC_SRC_GPIO, gpio_isr);
-    sys_irq_global_enable();      /* mstatus.MIE; PLIC ENABLE is all-ones
-                                     out of reset, meip flows already */
+    plic_enable(PLIC_SRC_GPIO);
+    sys_irq_source_enable(SYS_MIE_MEIE);
+    sys_irq_global_enable();
     for (;;)
         sys_wfi();
 }
 ```
 
-**FFT under interrupt:**
-
-```c
-/* one.c — the ONLY file including sys.h / plic.h */
-#include "fft.h"
-#include "plic.h"
-
-static volatile int ready;
-
-static void fft_isr(unsigned int src)
-{
-    (void)src;
-    fft_irq_clear();              /* service = drop the line */
-    ready = 1;
-}
-
-int main(void)
-{
-    fft_begin(8);
-    sys_isr_install();
-    plic_attach(PLIC_SRC_FFT, fft_isr);
-    sys_irq_source_enable(SYS_MIE_MEIE);
-    sys_irq_global_enable();
-    fft_irq_enable();
-
-    fft_fill_real(frame, 256);
-    fft_start();
-    while (!ready)
-        sys_wfi();
-}
-```
-
-**Sim oracles:** self-checking firmware that ends with a `0x600D`/`0xBAD`
-marker at a D-mem address, then parks in a self-loop. See any directory
-under `sim/sw/peri/` for the Makefile pattern; `make regress` (from
-`sim/`) runs them all.
+Self-checking oracles write `0x600D`/`0xBAD` to a D-mem word and park; see
+`sim/sw/peri/*` for the pattern and `make regress` to run them.

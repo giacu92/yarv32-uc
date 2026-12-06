@@ -30,7 +30,7 @@ IO_LOC "uart_rxd_i" 70;
 IO_PORT "uart_rxd_i" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
 
 // SPI master -> onboard microSD slot, SPI mode (M9b, D42: the card replaces
-// the configuration-flash boot path and closes NG-4). Pins from the Tang
+// the configuration-flash boot path). Pins from the Tang
 // Nano 20K v1.3 schematic, as used by the SDIO controller of commit 5adbe2f:
 // CLK 83, CMD 82 (= MOSI), DAT0 84 (= MISO), DAT3 81 (= CS). DAT1 (85) and
 // DAT2 (80) are unused in SPI mode and left unconstrained. CMD and DAT0 are

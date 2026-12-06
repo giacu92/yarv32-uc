@@ -1550,3 +1550,11 @@ flow, not the design:
   r17v boots to `/ #` three times in a row (r17b-d, 164 s each from
   programming to prompt).
   **Rule: `--no-wait` is only safe once the loader is at its `Y` prompt.**
+- **SD boot on the board (soc-r17v)**: `t6.yl` written raw at sector 2048
+  of a 4 GiB card on the Gowin host (`wipefs` + 2 MiB zeroed first, then
+  `dd seek=2048`, read back with `cmp` after dropping caches). With the card
+  in the Tang Nano and no host input, the loader acknowledged all five
+  frames from the card (`KKKKK`) and the shell answered 3.5 s after the
+  UART was opened (~13 s from the start of SRAM programming, ~9 s of which
+  is the programmer); `uname -a` = `Linux (none) 6.18.64 ... riscv32`.
+  T7 action 2 done. Log `impl/runs/t6-board/r17v/bootsd.log`.

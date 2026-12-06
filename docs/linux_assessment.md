@@ -861,7 +861,7 @@ that build, with the same thresholds; boot time includes OpenSBI. As in
 | Free BSRAM | 15 / 46 used (12 SP, 1 SDPB, 2 pROM), 31 free; DSP 1 MULT36X36 | **GO** |
 | Timing | 50 MHz: worst setup **+0.079 ns**, worst hold +0.316 ns, 0 violated endpoints. One run. Under D4, Gowin PnR is deterministic and has no seed option, so "≥ 3 seeds" means one run plus a confirmation re-run of the same tree. **Confirmation re-run done: soc-r14v (tree `680830d`, same RTL and cache pin) produced a byte-identical `timing_paths` report, +0.079 / +0.316 ns.** The median is therefore +0.079 ns. Between netlists the placement noise here is ~1.5 ns: the same untouched path measured -0.882 / -1.37 / -2.39 ns in soc-r9v / r10v / r11v. **Update 2026-12-06: soc-r17v (cache input register, `ba47452`) +0.280 ns / hold +0.316 ns, still under the +0.7 ns line** | **CONDITIONAL** (≥ 40 MHz with < +0.7 ns) |
 | Limiter location | The worst paths start at fetch `head_q[0]` / `head_q[2]` and run through the decoder cone and `pred_dir_target`. The worst one **ends at `u_cache/slot_lookup_q`**, the cache's lookup/slot register (+0.079 ns). See the paragraph below the table. **Update 2026-12-06, soc-r17v: with the request registered at the cache input, no path of the 25 worst touches the cache; all run `head_q` -> decoder -> `de_q.exception_tval` / `illegal` or -> `req_pc_q`, the BSRAM build's own limiter** | **GO** (since soc-r17v) |
-| Boot time | Board: UART load of the 1 731 301-byte chain took 150 s at 115200, then OpenSBI + Linux reached the shell in a few seconds (kernel timestamp `Run /bin/sh` at 0.95 s). **Power-on to shell ≈ 2.7 min**: boots 2-5 measured 161-162 s from SRAM programming (~8 s) to the prompt. Sim, SD path: OpenSBI banner at 126.8 M cycles, prompt at 212.4 M cycles = 4.25 s at 50 MHz, loader included. The SD boot of the MMU chain has not been run on the board | **GO** (≤ 5 min, loader included) |
+| Boot time | Board: UART load of the 1 731 301-byte chain took 150 s at 115200, then OpenSBI + Linux reached the shell in a few seconds (kernel timestamp `Run /bin/sh` at 0.95 s). **Power-on to shell ≈ 2.7 min**: boots 2-5 measured 161-162 s from SRAM programming (~8 s) to the prompt. Sim, SD path: OpenSBI banner at 126.8 M cycles, prompt at 212.4 M cycles = 4.25 s at 50 MHz, loader included. Board SD path (soc-r17v, 2026-12-06): shell ~13 s after SRAM programming started, ~3.5 s of it after programming | **GO** (≤ 5 min, loader included) |
 | Boot reliability | **5/5**: the T6 boot, then boots 2-5 back to back from a script (program SRAM, send the chain with `yboot.py --no-wait`, wait for `/ #`). Every boot: all five frames CRC good, loader jump at 150 s, kernel `Run /bin/sh` at 0.945413 s (identical in all five), program-to-prompt 161-162 s. The three failed attempts before the first boot were host-flow faults (programmer killed while yboot held the UART; stale input read as frame 0's ack), not the design. All five used the UART path, none the SD card | **GO** |
 | Correctness | On the D73 tree: BSRAM regress 22/22 in three configs (S off, S on, S + SV32; quicksort 48510 / 48510 / 49804). SoC regress 29 pass + 1 skipped in both SDRAM phases, with S + SV32 and with S off (includes `soc_torture`). SoC compliance S + SV32: 81 pass + 2 expected failures (`rv32mi-pmpaddr`, `rv32ui-ma_data`). riscv-tests `v` env: 60 pass + 1 xfail (`ma_data`). Co-sims vs Spike all PASS: quicksort 33589, ecall 17, smode 94, sv32 6933, amo_stress 62581, coremark 331282 retires. `sv32_ops` caught 13/13 RTL mutants | **GO** |
 
@@ -902,8 +902,11 @@ To reach GO, the owner must:
 
 1. ~~Re-run PnR on the soc-r13v tree~~ (the D4 confirmation run): **done**,
    soc-r14v reproduced it byte for byte, so the D4 premise holds here too.
-2. **Boot once from the SD card.** The 5/5 is met over the UART; the SD
-   path has not yet carried the MMU chain on silicon (it has in sim).
+2. ~~Boot once from the SD card~~: **done 2026-12-06** on soc-r17v. The
+   chain written raw at sector 2048 of a 4 GiB card, read back and compared
+   byte for byte; all five frames acknowledged from the card (`KKKKK`), the
+   shell 3.5 s after the UART was opened, ~13 s after SRAM programming
+   started (programming itself ~9 s).
 3. **Buy timing margin to ≥ +0.7 ns at 50 MHz**, one variable per run. The
    first lever, the `FE_HEAD_REG = 1` A/B (D48), was run as soc-r15v:
    +0.011 ns, no gain -- the paths moved to the replicated head copy and

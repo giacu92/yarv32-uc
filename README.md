@@ -1,4 +1,4 @@
-# YARV32-uC — Yet Another RISC-V microcontroller
+# YARV32-uC — Yet Another RISC-V ~~uController~~ uProcessor
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/giacu92/yarv32-uc)
 
@@ -145,6 +145,10 @@ resource estimate (no timing).
    ```bash
    sim/sw/bootrom/yboot.py linux.yl --port /dev/ttyUSB1
    ```
+
+At the shell, mount `/proc` first (`mount -t proc proc /proc`): the kernel
+starts `/bin/sh` directly, with no init script. The S1 button resets the core
+and re-runs the loader; the bitstream stays loaded until power-off.
 
 The same boot runs in simulation: `make -C sim/soc linux` (nommu) or
 `make -C sim/soc linux-sd` (through the SD-card model, shell at ~4.3 s of

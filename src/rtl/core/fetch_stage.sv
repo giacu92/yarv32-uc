@@ -612,7 +612,14 @@ module fetch_stage #(
     // the entire point of doing it here rather than at decode. The request is
     // unconditional: a lookup for a word that is not pushed is simply
     // discarded, and gating it would only add logic to the address path.
-    assign bp_push_o.pc0 = push0_pc;
+    // With FE_OUT_REG the lookup feeds the output registers through the
+    // candidate muxes, so the response handshake (rvalid from the cache,
+    // through do_rsp) must not sit in front of the PHT index (soc-r33v:
+    // count_q -> rready -> cache -> do_rsp -> pc0 -> PHT -> out0_q.pred_lo,
+    // +0.146 ns). The address is req_pc_q unconditionally: it differs from
+    // push0_pc only on a no-launch fault push, and a fault entry's
+    // prediction bits are never consumed (decode takes the fault).
+    assign bp_push_o.pc0 = (FE_OUT_REG != 0) ? rsp_low_pc : push0_pc;
     assign bp_push_o.pc1 = push1_pc;
 
     // -----------------------------------------------------------------
@@ -851,6 +858,7 @@ module fetch_stage #(
     } fe_ent_t;
 
     fe_ent_t ent_hd, ent_hn;  // what decode sees at head / head+1
+    logic vld_hd, vld_hn;  // count >= 1 / count >= 2
 
     if (FE_OUT_REG != 0) begin : g_out_reg
         // The two entries this cycle may write (see the write block above).
@@ -909,11 +917,46 @@ module fetch_stage #(
         //   k == count_q + 1  : push1
         //   otherwise         : not valid next cycle (push1 is a don't-care)
         // count_q == 8 (full) takes the first arm for every k.
+        //
+        // count_q itself became the head of the decode cone once the data
+        // was registered (soc-r32v: count_q -> decoded_valid -> ...
+        // de_q.exception_tval, +0.096 ns; it fans out to every candidate
+        // select as well). So decode's two valid levels and the candidate
+        // selects are their own flops, loaded from count_d, and count_q
+        // keeps only the FIFO arithmetic.
+        (* syn_preserve = 1 *) logic vld0_q, vld1_q;
+        (* syn_preserve = 1 *) logic ge1_q, ge2_q, ge3_q, ge4_q, eq1_q, eq2_q, eq3_q;
+        always_ff @(posedge clk_i) begin
+            if (!rstn_i) begin
+                vld0_q <= 1'b0;
+                vld1_q <= 1'b0;
+                ge1_q  <= 1'b0;
+                ge2_q  <= 1'b0;
+                ge3_q  <= 1'b0;
+                ge4_q  <= 1'b0;
+                eq1_q  <= 1'b0;
+                eq2_q  <= 1'b0;
+                eq3_q  <= 1'b0;
+            end else begin
+                vld0_q <= (count_d != 4'd0);
+                vld1_q <= (count_d >= 4'd2);
+                ge1_q  <= (count_d >= 4'd1);
+                ge2_q  <= (count_d >= 4'd2);
+                ge3_q  <= (count_d >= 4'd3);
+                ge4_q  <= (count_d >= 4'd4);
+                eq1_q  <= (count_d == 4'd1);
+                eq2_q  <= (count_d == 4'd2);
+                eq3_q  <= (count_d == 4'd3);
+            end
+        end
+        assign vld_hd = vld0_q;
+        assign vld_hn = vld1_q;
+
         fe_ent_t out0_q, out1_q, c0, c1, c2, c3, out0_d, out1_d;
-        assign c0 = (count_q != 4'd0) ? out0_q : push0_ent;
-        assign c1 = (count_q >= 4'd2) ? out1_q : (count_q == 4'd1) ? push0_ent : push1_ent;
-        assign c2 = (count_q >= 4'd3) ? arr2 : (count_q == 4'd2) ? push0_ent : push1_ent;
-        assign c3 = (count_q >= 4'd4) ? arr3 : (count_q == 4'd3) ? push0_ent : push1_ent;
+        assign c0 = ge1_q ? out0_q : push0_ent;
+        assign c1 = ge2_q ? out1_q : eq1_q ? push0_ent : push1_ent;
+        assign c2 = ge3_q ? arr2 : eq2_q ? push0_ent : push1_ent;
+        assign c3 = ge4_q ? arr3 : eq3_q ? push0_ent : push1_ent;
 
         // head_d = head_q + buf_pop_cnt on a non-redirect cycle. A redirect
         // zeroes count, and with count_q == 0 the next cycle's c0 / c1 are
@@ -955,6 +998,12 @@ module fetch_stage #(
             };
         always_ff @(posedge clk_i) begin
             if (rstn_i) begin
+                assert ((vld0_q == (count_q != 4'd0)) && (vld1_q == (count_q >= 4'd2)) &&
+                        (ge1_q == (count_q >= 4'd1)) && (ge2_q == (count_q >= 4'd2)) &&
+                        (ge3_q == (count_q >= 4'd3)) && (ge4_q == (count_q >= 4'd4)) &&
+                        (eq1_q == (count_q == 4'd1)) && (eq2_q == (count_q == 4'd2)) &&
+                        (eq3_q == (count_q == 4'd3)))
+                else $fatal(1, "fetch: FE_OUT_REG count copies diverged (count=%0d)", count_q);
                 assert ((count_q == 4'd0) || (out0_q == ref_hd))
                 else
                     $fatal(
@@ -979,6 +1028,8 @@ module fetch_stage #(
         end
 `endif
     end else begin : g_out_comb
+        assign vld_hd = (count_q != 4'd0);
+        assign vld_hn = (count_q >= 4'd2);
         assign ent_hd = '{
                 instr: buf_instr_q[hd_w],
                 pc: buf_pc_q[hd_p],
@@ -1001,7 +1052,7 @@ module fetch_stage #(
 
     assign fe_instr_o        = ent_hd.instr;
     assign fe_pc_o           = ent_hd.pc;
-    assign fe_valid_o        = (count_q != 4'd0);
+    assign fe_valid_o        = vld_hd;
     assign fe_fault_o        = ent_hd.fault;
     assign fe_fault_pf_o     = ent_hd.pf;
     assign inflight_o        = inflight_q;
@@ -1013,7 +1064,7 @@ module fetch_stage #(
     assign fe_next_instr_o   = ent_hn.instr;
     assign fe_next_pc_o      = ent_hn.pc;
     assign fe_next_fault_o   = ent_hn.fault;
-    assign fe_next_valid_o   = (count_q >= 4'd2);
+    assign fe_next_valid_o   = vld_hn;
     assign fe_next_pred_hi_o = ent_hn.pred_hi;
     assign fe_next_ghr_o     = ent_hn.ghr;
 

@@ -17,13 +17,13 @@ Two Linux builds, both board-verified, both on `main` (they differ only in
 |---|---|---|
 | Software | Linux 6.18.64 nommu, M-mode, BusyBox | OpenSBI 1.8.1 `fw_dynamic` → Linux 6.18.64 Sv32 in S → BusyBox in U |
 | Core knobs | `S_MODE_EN = SV32_EN = 0` | `S_MODE_EN = SV32_EN = 1` (via `PKG_SET`), ITLB 4 / DTLB 4, `SV32_PRED_INCYCLE = 1`, `FE_HEAD_REG = 0` |
-| Bitstream | soc-r3 (board boot, UART), soc-r4 (SD loader, +0.311 ns) **soc-r19v** (D75 + D77): +1.495 ns worst setup, +0.211 ns hold, 50 MHz; soc-r17v (+0.280) is the last board-verified one |
+| Bitstream | soc-r3 (board boot, UART), soc-r4 (SD loader, +0.311 ns) **soc-r20v** (D75 + D77 + 16 KiB caches): +1.011 ns worst setup, +0.313 ns hold, 50 MHz, BSRAM 23/46; SD boot on the board |
 | Board | Booted to a shell on soc-r3 over the UART loader (2026-11-27) | soc-r13v: 5/5 UART boots, 161-162 s program-to-prompt. **soc-r17v: 3/3 UART boots (164 s each) + SD boot** (`KKKKK`, shell 3.5 s after the UART was opened, ~13 s from the start of SRAM programming) |
 | Sim | `make -C sim/soc linux`: `Run /bin/sh` 51 272 437 cyc, prompt 73 149 888; `linux-sd`: prompt 198.5 M cyc (3.97 s) | SD chain via `opensbi.py`: loader `K` 89.7 M, OpenSBI banner 126.8 M, kernel 145.3 M, `Enter 'help'` 212 390 519 cyc (4.25 s) |
 
-`rv32_pkg` defaults stay `S_MODE_EN = SV32_EN = 0`. With soc-r19v every
-T7 row reads GO (`linux_assessment.md` §6.6) once r19v boots on the board;
-making the MMU build the default is then the owner's call.
+`rv32_pkg` defaults stay `S_MODE_EN = SV32_EN = 0`. Every T7 row reads GO
+(`linux_assessment.md` §6.6) since soc-r19v / r20v booted on the board;
+making the MMU build the default is the owner's call.
 
 Resources (GowinSynthesis, soc-r13v, S + SV32): logic 12 898 / 20 736
 (62%), FF 4 883 / 15 915, BSRAM 15 / 46, DSP 1 MULT36X36. soc-r17v: BSRAM
@@ -117,7 +117,8 @@ loader falls back to the UART if the card is absent or a CRC fails.
 | soc-r16v | `SV32_PRED_INCYCLE = 0` (D74) | +0.643 | +0.313 | +7.3% CoreMark cycles; not shipped |
 | soc-r17v | cache input register (`ba47452`) | +0.280 | +0.316 | cache gone from the 25 worst; `head_q → decoder → de_q.exception_tval / illegal`, `req_pc_q`. Board 3/3 + SD |
 | soc-r18v | + D75 (fetch in-flight PC slots) | +0.649 | +0.315 | `req_pc_q` CE group gone; new worst: target bit 23 → MMU → I-cache `ready` → `is_v_q` |
-| **soc-r19v** | + D77 (MMU split ready) | **+1.495** | +0.211 | `de_q.is_sc → PLIC insvc_q` +1.495/+1.557, then the decoder group at +1.77..+2.22; nothing from the target adder into the I side. One run |
+| soc-r19v | + D77 (MMU split ready) | +1.495 | +0.211 | `de_q.is_sc → PLIC insvc_q` +1.495/+1.557, then the decoder group at +1.77..+2.22; nothing from the target adder into the I side. Board: SD boot OK |
+| **soc-r20v** | + caches 16 KiB 2-way (D78 default) | **+1.011** | +0.313 | `head_q[1] → decoder → de_q.exception_tval` (D76's target). Logic 13 004 / 20 736, BSRAM 23 / 46. Board: SD boot OK, kernel `Run /init` at 1.000 s (r19v 1.104 s). **Shipping** |
 
 MCU-side checkpoints queued on 2026-11-22 (`m0-main-b96a49b`,
 `m1a/m1b/m1c`) are not recorded as run; see §6.
@@ -277,14 +278,14 @@ MCU-side checkpoints queued on 2026-11-22 (`m0-main-b96a49b`,
 
 ## 7. Open items
 
-1. ~~Timing margin to ≥ +0.7 ns~~: soc-r19v +1.495 ns (D75 + D77). Board
-   boot of the r19v bitstream pending. Next lever if needed: D76 (parked).
+1. ~~Timing margin to ≥ +0.7 ns~~: soc-r19v +1.495 ns, soc-r20v (16 KiB
+   caches) +1.011 ns, both booted on the board. Next lever: D76 (parked).
 2. **Make the MMU build the Linux SoC default** once §6.6 reads GO.
 3. T6 userspace program using `rdtime` and `fork` (never run); the plan's
    `make linux-mmu` target was never added (`opensbi.py` does the job).
 4. Optional T7 items, each its own PnR A/B: VIPT lookup in the cache (live
    load launch under translation), Sstc, larger TLBs.
-5. Performance: caches to 16 KiB 2-way (D78, PnR pending); cache hit
+5. Performance: caches 16 KiB 2-way shipped (D78, soc-r20v); cache hit
    latency 3 → 2 cycles (owner request, in progress as D79); miss
    cuts left are early restart, CL=2 (unchecked on this die), issuing from
    S_IDLE.

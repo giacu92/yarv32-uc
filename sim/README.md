@@ -194,12 +194,14 @@ build's.
 
 ```
 cd sim/soc
-make                 # build obj_soc/Vsim_top (obj_soc_<hash> with VPARAMS)
+make                 # build obj_soc/Vsim_top: S + Sv32 (obj_soc_<hash> with VPARAMS;
+                     # nommu SoC: VPARAMS="-GS_MODE_EN=0 -GSV32_EN=0")
 make regress         # REGRESS_TESTS on the SoC, then again with +SDRAM_CLK0
 make compliance      # riscv-tests on the SoC
-make compliance-v    # rv32u* in upstream's `v` env; needs VPARAMS="-GS_MODE_EN=1 -GSV32_EN=1"
-                     # and images from `make -C ../sw/compliance v`
-make linux           # boot the kernel to the BusyBox shell (LINUX_IMAGE=..., default ~/yarv-linux/soc/Image)
+make compliance-v    # rv32u* in upstream's `v` env (S + Sv32 build);
+                     # images from `make -C ../sw/compliance v`
+make linux           # boot the nommu kernel to the BusyBox shell (LINUX_IMAGE=..., default
+                     # ~/yarv-linux/soc/Image); run it with the nommu VPARAMS above
 make linux-sd        # same, booted the board's way from the SD card model
 make linux-flash     # SPI-flash boot path (obsolete loader only)
 ```

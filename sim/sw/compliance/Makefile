@@ -8,8 +8,8 @@
 #                           (Sv32 virtual memory, U-mode) environment into
 #                           build-v/, for the Linux SoC sim only -- see
 #                           test_v.mk for what it does and why not BSRAM.
-#                           Run with `make -C ../../soc compliance-v
-#                           VPARAMS="-GS_MODE_EN=1 -GSV32_EN=1"`.
+#                           Run with `make -C ../../soc compliance-v`
+#                           (the default SoC build is S + Sv32).
 #   make clean              remove build/
 #
 # Then run them from sim/:

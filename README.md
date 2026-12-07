@@ -60,7 +60,7 @@ points) and an **I2S receiver**.
 
 **Linux SoC** (`src/rtl/soc/top_soc.sv`)
 - Write-back **I/D caches** over the in-package **8 MiB SDRAM** (burst refills, real `fence.i`).
-- **A extension** (LR/SC + AMOs), Zicntr counters, **U-mode**, optional **S-mode + Sv32 MMU** (ITLB/DTLB).
+- **A extension** (LR/SC + AMOs), Zicntr counters, **U-mode**, **S-mode + Sv32 MMU** (ITLB/DTLB; on by default, a nommu M-mode build is one knob away).
 - Linux-compatible peripherals: 16550 UART, SiFive CLINT and PLIC, SPI, GPIO (see `docs/linux_soc.dts`).
 - Boot ROM loader: reads the image from the **microSD card** (SPI mode, raw sectors from 2048, CRC-checked), falls back to the UART.
 
@@ -150,9 +150,10 @@ At the shell, mount `/proc` first (`mount -t proc proc /proc`): the kernel
 starts `/bin/sh` directly, with no init script. The S1 button resets the core
 and re-runs the loader; the bitstream stays loaded until power-off.
 
-The same boot runs in simulation: `make -C sim/soc linux` (nommu) or
-`make -C sim/soc linux-sd` (through the SD-card model, shell at ~4.3 s of
-simulated 50 MHz time).
+The same chain runs in simulation with `sim/soc/opensbi.py` (SD-card model,
+shell at ~4.3 s of simulated 50 MHz time). The older nommu kernel boots on the
+nommu build: `make -C sim/soc linux VPARAMS="-GS_MODE_EN=0 -GSV32_EN=0"`
+(or `linux-sd`).
 
 ## Verification
 
@@ -169,8 +170,9 @@ simulated 50 MHz time).
 ## Status and limitations
 
 - The MCU core is board-verified (CoreMark, peripherals); the I2C, FFT and I2S blocks are verified in simulation only and are not in the current tops.
-- The Sv32 MMU build boots reliably on the board (5/5 over UART, plus SD boots) but has
-  little timing margin at 50 MHz (+0.28 ns), so it is not yet the default SoC configuration.
+- The Sv32 MMU build is the default SoC configuration (S + Sv32, +2.269 ns at 50 MHz,
+  SD boot 5/5 on the board). The nommu build: `PKG_SET="SOC_S_MODE_EN=0 SOC_SV32_EN=0"`
+  for PnR, `VPARAMS="-GS_MODE_EN=0 -GSV32_EN=0"` in `sim/soc`.
 - No PMP.
 - MCU programs are limited to 16 KiB of code and 16 KiB of data; larger programs need the SoC.
 - Misaligned loads and stores trap rather than being split in hardware.

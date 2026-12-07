@@ -14,11 +14,11 @@ RV32IMAC + Zicsr + Zifencei RISC-V core (+ A, U-mode; optional S-mode and Sv32 M
 
 **Current limiter (MCU run 8 and SoC soc-r17v alike): fetch buffer head → decoder cone.** Every worst setup path starts at a fetch `head_q` bit (fanout 150-300) and goes through the decoder into decode flops, fetch `req_pc_q`/`pc_q`, or the I-mem/I-cache request. The ALU, DSP and regfile are not in the top-25. Routing is 54-63 % of each path, so fanout/placement is the lever. `FE_HEAD_REG=1` (registered head+1) was measured on the SoC: no gain.
 
-**SoC state (2026-12-07, soc-r23v, S + SV32, caches 16 KiB 2-way, 2-cycle I-cache hits `CACHE_HIT_LAT2=1`):** worst setup +0.823 ns, hold +0.313, BSRAM 23/46 (owner cap 25-30); Linux boots on the board from SD 5/5 (`uname`: 6.18.64 riscv32). Linux CoreMark (2000 iter, `/bin/coremark` in the t8 chain) 56.0 it/s; bare-metal sim ~581k cyc/iter.
+**SoC state (2026-12-07, soc-r34v, S + SV32, caches 16 KiB 2-way, 2-cycle I+D cache hits `CACHE_HIT_LAT2=3`, registered fetch outputs `SOC_FE_OUT_REG=1`):** worst setup +2.269 ns, hold +0.307, BSRAM 23/46 (owner cap 25-30), logic 14 502/20 736; Linux boots on the board from SD 5/5 (`uname`: 6.18.64 riscv32). Linux CoreMark (2000 iter, `/bin/coremark` in the t8 chain) 59.95 it/s; bare-metal sim 534k cyc/iter. The bitstream is in the board's external flash.
 
 ## Structural knobs — `src/rtl/pkg/rv32_pkg.sv`
 
-All A/B knobs live in the package so board tops and sim cannot diverge: `BP_EN`, `MUL_SHARED_DSP`, `BP_PUSH_LOOKUP`, `EXEC_REDIR_INCYCLE`, `LSU_LIVE_LOAD`, `FE_HEAD_REG` (0), `SV32_PRED_INCYCLE` (1), `S_MODE_EN` (0), `SV32_EN` (0, needs S), `ITLB_N`/`DTLB_N` (4, set by timing), `ZILX_EN` (0 on this branch — the AMO opcode belongs to A; Zilx funct5 10010/11010 do not collide), BP geometry `BP_PHT_DEPTH`/`BP_PHT_IDX_W`/`BP_GHR_W` (=IDX_W)/`BP_RAS_DEPTH`.
+All A/B knobs live in the package so board tops and sim cannot diverge: `BP_EN`, `MUL_SHARED_DSP`, `BP_PUSH_LOOKUP`, `EXEC_REDIR_INCYCLE`, `LSU_LIVE_LOAD`, `FE_HEAD_REG` (0), `FE_OUT_REG` (0; the SoC uses `SOC_FE_OUT_REG` = 1), `CACHE_HIT_LAT2` (3, SoC only), `SV32_PRED_INCYCLE` (1), `S_MODE_EN` (0), `SV32_EN` (0, needs S), `ITLB_N`/`DTLB_N` (4, set by timing), `ZILX_EN` (0 on this branch — the AMO opcode belongs to A; Zilx funct5 10010/11010 do not collide), BP geometry `BP_PHT_DEPTH`/`BP_PHT_IDX_W`/`BP_GHR_W` (=IDX_W)/`BP_RAS_DEPTH`.
 - **Every module's own parameter default must equal the package value.** A mismatch is invisible while the tops override it, and bites the first standalone or new instantiation.
 - Sim A/B: `make VPARAMS="-GS_MODE_EN=1 -GSV32_EN=1"` (each VPARAMS gets its own obj dir). PnR A/B: `PKG_SET="S_MODE_EN=1 SV32_EN=1"` on `impl/remote_pnr_soc.sh` edits the staged copy only.
 - `UART_BAUD`=115200 is the BOARD baud; `sim_top` deliberately defaults to 10 MBaud. Never copy the sim value into the package.
@@ -101,6 +101,6 @@ Running log and decisions: `docs/linux_progress.md`; plan and go/no-go: `docs/li
 
 ## Open work
 - **PHT partly in BSRAM at depth 512?** Run 8's report places `u_bp/pht_q_pht_q_0_0_s` on a BSRAM site. Unverified; bounded to accuracy (never correctness). Close by diffing a sim CoreMark cycle count against the board's at the same ITERATIONS, or grepping the `.vg` (`impl/runs/<tag>/pht_primitives.txt` from the remote scripts). If benign, depth 1024 is worth a run.
-- **SoC timing:** limiter is the `head_q` cone (→ decoder → `exception_tval`, and → decode predict → fetch address → MMU → cache accept). Splitting it unlocks `CACHE_HIT_LAT2=3` (+12.7 % board CoreMark, closes at +0.040 today); D76 alone does not (soc-r24v). `SV32_PRED_INCYCLE=0` costs 7 % CoreMark and was rejected.
+- **SoC timing:** D80 (`FE_OUT_REG`) took the `head_q` → decoder cone out of the top paths (soc-r34v); near-critical now: `priv_q` → PLIC `insvc_q`, D-cache → `mem_wdata_q`, execute stall/redirect → pop count → the new fetch output flops. This netlist family's placement spread is ~2 ns. `SV32_PRED_INCYCLE=0` costs 7 % CoreMark and was rejected.
 - FFT / I2S / I2C blocks: sim-verified, never PnR'd on any branch, not instantiated here.
 - Deferred: PMP, cross-word sub-word accesses, vectored-mode interrupt cosim, sequential RVC span bubble (dual-issue), MMIO gap in cosim (Spike has no such devices).

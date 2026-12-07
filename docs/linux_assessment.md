@@ -22,7 +22,7 @@ cited from code and other docs and are kept.
    2026-11-27) and OpenSBI 1.8 + Linux 6.18 Sv32 (soc-r13v 5/5, soc-r17v
    3/3 + SD boot).
 4. T7 verdict on the MMU build: **GO on every row** with soc-r19v (+1.495 ns),
-   and soc-r19v / r20v / r23v (16 KiB caches, 2-cycle I hits, +0.823 ns) boot on the board (§6.6).
+   and soc-r19v / r20v / r23v / r34v (16 KiB caches, 2-cycle I+D hits, +2.269 ns) boot on the board (§6.6).
 
 ---
 
@@ -223,7 +223,7 @@ and builds with `SV32_EN = 0` keep the fast paths. Cache input register:
 0 cycles on cached code, CoreMark on the SoC 611 504 cyc/iter on both
 pins.
 
-**Verdict: GO on every row since soc-r19v (2026-12-07); r19v, r20v and r23v (16 KiB caches + 2-cycle I-cache hits, +0.823 ns, BSRAM 23/46; 5/5 boots) boot Linux from SD on the board.** It was CONDITIONAL on timing alone until then.
+**Verdict: GO on every row since soc-r19v (2026-12-07); r19v, r20v, r23v and r34v (16 KiB caches + 2-cycle I+D hits + registered fetch outputs, +2.269 ns, BSRAM 23/46; 5/5 boots) boot Linux from SD on the board.** It was CONDITIONAL on timing alone until then.
 
 Actions:
 1. ~~D4 confirmation re-run~~ — done (soc-r14v, byte-identical).

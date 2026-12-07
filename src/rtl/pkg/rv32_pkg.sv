@@ -119,8 +119,13 @@ package rv32_pkg;
     // 2026-12-07): the head and head+1 entries decode reads are flops
     // instead of an 8:1 read addressed by head_q. Behaviour-identical
     // (asserted in sim). Aimed at the head_q -> decoder cone that starts
-    // every worst path of soc-r20v..r24v.
+    // every worst path of soc-r20v..r24v. FE_OUT_REG is the MCU / module
+    // default (the MCU top was never PnR'd with it); the SoC top and sim_soc
+    // use SOC_FE_OUT_REG, which ships 1 (soc-r34v: +2.269 ns with
+    // CACHE_HIT_LAT2=3, 0 cycles of CPI). PnR A/B on the SoC: PKG_SET=
+    // "SOC_FE_OUT_REG=0".
     localparam int unsigned FE_OUT_REG = 0;
+    localparam int unsigned SOC_FE_OUT_REG = 1;
 
     // With SV32_EN: does decode's predicted redirect still launch the fetch
     // in its own cycle (fetch_stage PRED_REDIR_INCYCLE)? Ignored without the
@@ -139,11 +144,11 @@ package rv32_pkg;
     // A bit at 1 gives 2 cycles on a hit the cache's line predictor vouched
     // for (rvalid from flops, rdata off the data BSRAMs through one
     // flop-selected 3:1 mux); other hits and all misses are unchanged.
-    // Shipping 1 (I only, soc-r23v: +0.823 ns, +5.4 % Linux CoreMark on the
-    // board). 3 (I+D) is +12.7 % but closes at +0.040 ns (soc-r21v); 2 (D
-    // only) +6.6 % at +0.600 (soc-r22v). The limiter in all three is the
-    // fetch head_q cone, not the cache. Ignored by the MCU top.
-    localparam int unsigned CACHE_HIT_LAT2 = 1;
+    // Shipping 3 (I+D) with SOC_FE_OUT_REG=1 (soc-r34v: +2.269 ns; board
+    // Linux CoreMark 59.95 it/s, +12.8 % over 3-cycle hits). Without the
+    // registered fetch outputs, 3 closed at only +0.040 (soc-r21v). Ignored
+    // by the MCU top.
+    localparam int unsigned CACHE_HIT_LAT2 = 3;
 
     // Supervisor mode (linux-mmu, plan T3 = M11, 2026-12-04). 1 = S-mode,
     // medeleg/mideleg, the S CSRs, sret, MPRV/SUM/MXR, TVM/TSR/TW,

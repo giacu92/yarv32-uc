@@ -73,7 +73,7 @@ module sim_top #(
     // -GSV32_EN=1 (with -GS_MODE_EN=1): Sv32 MMU (plan T5).
     parameter int                 SV32_EN            = rv32_pkg::SV32_EN,
     // -GFE_OUT_REG=1: registered fetch buffer outputs (D80).
-    parameter int                 FE_OUT_REG         = rv32_pkg::FE_OUT_REG,
+    parameter int                 FE_OUT_REG         = rv32_pkg::SOC_FE_OUT_REG,
     // Cache geometry, passed through to cache_cntrl (same names there):
     // log2 of the bytes PER CACHE -- the I and D caches always share one
     // size -- and the associativity. Defaults are the shipping 8 KiB 2-way;

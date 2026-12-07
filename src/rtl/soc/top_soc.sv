@@ -49,10 +49,11 @@ import rv32_pkg::*;
 module top_soc #(
     // Cache geometry, passed through to cache_cntrl: log2 of the bytes PER
     // CACHE (I and D always share one size) and the associativity. Defaults
-    // are the shipping 8 KiB 2-way; sim_soc.sv has the same two parameters
-    // and the two must agree for the sim to model the board. Data arrays
+    // are the shipping 16 KiB 2-way (D78; 8 KiB is 13); sim_soc.sv has the
+    // same two parameters and the two must agree for the sim to model the
+    // board. Data arrays
     // are 64-bit-wide BSRAM per way, tags one 16-bit word per set per way.
-    parameter int CACHE_SIZE  = 13,
+    parameter int CACHE_SIZE  = 14,
     parameter int CACHE_N_WAY = 2
 ) (
     // 25 MHz reference clock from the MS5351M (CLK0, PIN10, LVCMOS33).

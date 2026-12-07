@@ -77,7 +77,7 @@ module sim_top #(
     // size -- and the associativity. Defaults are the shipping 8 KiB 2-way;
     // -GCACHE_SIZE=14 -GCACHE_N_WAY=4 etc. for a size sweep. Must match
     // top_soc's parameters of the same name for the sim to model the board.
-    parameter int                 CACHE_SIZE         = 13,
+    parameter int                 CACHE_SIZE         = 14,
     parameter int                 CACHE_N_WAY        = 2
 ) (
     input  wire       clk_i,

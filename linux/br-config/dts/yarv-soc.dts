@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * yarv32 Linux SoC (yarv-uc branch linux-soc, sim/soc/sim_soc.sv +
+ * rv32_pkg.sv "LINUX-BRANCH PERIPHERAL MAP"): device tree built into the
+ * M10 nommu Image (CONFIG_BUILTIN_DTB_NAME="yarv/yarv-soc").
+ * Derived from yarv-uc docs/linux_soc.dts; the memory node is final here
+ * (D21: Linux at 0x8000_0000, which aliases SDRAM 0 because the cache
+ * decodes addr[23:0] only).
+ *
+ *   0x8000_0000  8 MiB   RAM    SDRAM through the I/D caches
+ *   0x1000_0000  4 KiB   UART   ns16550a, reg-shift 2, reg-io-width 4, PLIC src 1
+ *   0x1001_0000 64 KiB   CLINT  sifive,clint0: msip +0, mtimecmp +0x4000, mtime +0xBFF8
+ *   0x1040_0000  4 MiB   PLIC   sifive,plic-1.0.0, 16 sources (ndev 15),
+ *                               ctx 0 = M (used), ctx 1 = S (no consumer)
+ *
+ * Clocks: one 50 MHz domain (rPLL 25 x 10 / 5). mtime increments every core
+ * clock -> timebase 50 MHz. The 16550 divides that same clock by 16*DL ->
+ * clock-frequency 50 MHz, Linux programs DL = 27 for 115200 (+0.47%).
+ * If the SoC clock changes, BOTH numbers change with it.
+ *
+ * Kernel entry: 0x8000_0000 (start of the Image), a0 = hartid 0, a1 ignored
+ * (built-in DTB), M-mode, interrupts off. No SBI, no firmware.
+ */
+/dts-v1/;
+
+/ {
+	#address-cells = <1>;
+	#size-cells = <1>;
+	compatible = "yarv32,linux-soc";
+	model = "yarv32 Linux SoC (Tang Nano 20K)";
+
+	chosen {
+		bootargs = "earlycon console=ttyS0,115200 rdinit=/bin/sh";
+		stdout-path = "serial0:115200n8";
+	};
+
+	aliases {
+		serial0 = &uart0;
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		timebase-frequency = <50000000>;
+
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			reg = <0>;
+			compatible = "riscv";
+			riscv,isa-base = "rv32i";
+			riscv,isa-extensions = "i", "m", "a", "c", "zicsr", "zifencei", "zicntr";
+			status = "okay";
+
+			cpu0_intc: interrupt-controller {
+				#interrupt-cells = <1>;
+				compatible = "riscv,cpu-intc";
+				interrupt-controller;
+			};
+		};
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x80000000 0x00800000>;
+	};
+
+	soc {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		compatible = "simple-bus";
+		ranges;
+
+		clint0: clint@10010000 {
+			compatible = "sifive,clint0", "riscv,clint0";
+			reg = <0x10010000 0x10000>;
+			interrupts-extended = <&cpu0_intc 3>, <&cpu0_intc 7>;
+		};
+
+		plic0: interrupt-controller@10400000 {
+			compatible = "sifive,plic-1.0.0";
+			reg = <0x10400000 0x400000>;
+			#address-cells = <0>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts-extended = <&cpu0_intc 11>, <&cpu0_intc 9>;
+			riscv,ndev = <15>;
+		};
+
+		uart0: serial@10000000 {
+			compatible = "ns16550a";
+			reg = <0x10000000 0x1000>;
+			reg-shift = <2>;
+			reg-io-width = <4>;
+			clock-frequency = <50000000>;
+			current-speed = <115200>;
+			interrupts-extended = <&plic0 1>;
+		};
+	};
+};

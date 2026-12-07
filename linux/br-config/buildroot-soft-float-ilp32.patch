@@ -1,0 +1,13 @@
+--- a/arch/Config.in.riscv	2026-11-22 10:13:03.950460608 +0100
++++ b/arch/Config.in.riscv	2026-11-22 10:13:10.855454101 +0100
+@@ -85,6 +85,10 @@
+ config BR2_RISCV_ABI_ILP32
+ 	bool "ilp32"
+ 	depends on !BR2_ARCH_IS_64
++	# yarv32 local fix: ilp32 is the soft-float ABI. Without this,
++	# uClibc-ng is configured UCLIBC_HAS_FPU=y and its riscv32 libm
++	# emits frrm, which fails to assemble on an ISA without F.
++	select BR2_SOFT_FLOAT if !BR2_RISCV_ISA_RVF
+ 
+ config BR2_RISCV_ABI_ILP32F
+ 	bool "ilp32f"

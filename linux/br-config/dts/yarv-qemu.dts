@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * yarv32 M10: device tree for the QEMU run ONLY (qemu-system-riscv32 -M virt,
+ * -m 8M, -bios none). Same kernel config as yarv-soc.dts; only the device
+ * addresses and clocks differ, because QEMU 'virt' cannot be remapped:
+ *
+ *                 QEMU virt (this file)        yarv32 SoC (yarv-soc.dts)
+ *   RAM           0x8000_0000, 8 MiB           0x8000_0000, 8 MiB (SDRAM alias)
+ *   CLINT         0x0200_0000                  0x1001_0000
+ *   PLIC          0x0c00_0000, ndev 95         0x1040_0000, ndev 15
+ *   UART 16550    0x1000_0000, shift 0, io 1   0x1000_0000, shift 2, io 4
+ *   UART clock    3.6864 MHz                   50 MHz
+ *   UART PLIC src 10                           1
+ *   timebase      10 MHz                       50 MHz (mtime += 1 per clk)
+ *   poweroff      sifive,test0 @ 0x10_0000     none
+ *
+ * Built into the Image (CONFIG_BUILTIN_DTB): the kernel ignores the DTB
+ * QEMU passes in a1, so -append is ignored too -- bootargs live here.
+ */
+/dts-v1/;
+
+/ {
+	#address-cells = <1>;
+	#size-cells = <1>;
+	compatible = "riscv-virtio";
+	model = "yarv32 M10 on qemu virt";
+
+	chosen {
+		bootargs = "earlycon console=ttyS0 rdinit=/bin/sh";
+		stdout-path = "serial0";
+	};
+
+	aliases {
+		serial0 = &uart0;
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		timebase-frequency = <10000000>;
+
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			reg = <0>;
+			compatible = "riscv";
+			riscv,isa-base = "rv32i";
+			riscv,isa-extensions = "i", "m", "a", "c", "zicsr", "zifencei";
+			status = "okay";
+
+			cpu0_intc: interrupt-controller {
+				#interrupt-cells = <1>;
+				compatible = "riscv,cpu-intc";
+				interrupt-controller;
+			};
+		};
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x80000000 0x00800000>;
+	};
+
+	soc {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		compatible = "simple-bus";
+		ranges;
+
+		test: test@100000 {
+			compatible = "sifive,test1", "sifive,test0", "syscon";
+			reg = <0x100000 0x1000>;
+		};
+
+		poweroff {
+			compatible = "syscon-poweroff";
+			regmap = <&test>;
+			offset = <0>;
+			value = <0x5555>;
+		};
+
+		clint@2000000 {
+			compatible = "sifive,clint0", "riscv,clint0";
+			reg = <0x2000000 0x10000>;
+			interrupts-extended = <&cpu0_intc 3>, <&cpu0_intc 7>;
+		};
+
+		plic0: interrupt-controller@c000000 {
+			compatible = "sifive,plic-1.0.0";
+			reg = <0xc000000 0x600000>;
+			#address-cells = <0>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts-extended = <&cpu0_intc 11>, <&cpu0_intc 9>;
+			riscv,ndev = <95>;
+		};
+
+		uart0: serial@10000000 {
+			compatible = "ns16550a";
+			reg = <0x10000000 0x100>;
+			clock-frequency = <3686400>;
+			interrupts-extended = <&plic0 10>;
+		};
+	};
+};

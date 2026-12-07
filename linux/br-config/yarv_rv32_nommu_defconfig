@@ -1,0 +1,33 @@
+# yarv32 Linux nommu de-risk image (M10 prep). Base: Buildroot 2026.08.2
+# configs/qemu_riscv32_nommu_virt_defconfig, changed to:
+#  - ISA rv32imac / ilp32 (the core: RV32IMAC + Zicsr + Zifencei, no FPU)
+#  - kernel 6.18.64 LTS (tarball verified against kernel.org's signed sums)
+#  - initramfs built into the kernel image (no block device, no network)
+BR2_riscv=y
+BR2_riscv_custom=y
+BR2_RISCV_ISA_RVM=y
+BR2_RISCV_ISA_RVA=y
+BR2_RISCV_ISA_RVC=y
+BR2_RISCV_32=y
+# BR2_RISCV_USE_MMU is not set
+BR2_RISCV_ABI_ILP32=y
+BR2_GLOBAL_PATCH_DIR="/home/giacomo/yarv-linux/br-config/patches"
+BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_18=y
+BR2_SYSTEM_DHCP=""
+# Minimal userspace: no init system (the kernel runs rdinit=/bin/sh), a
+# hand-trimmed BusyBox (static FLAT, hush + a dozen applets), no uClibc utils.
+BR2_INIT_NONE=y
+# BR2_UCLIBC_INSTALL_UTILS is not set
+BR2_PACKAGE_BUSYBOX_CONFIG="/home/giacomo/yarv-linux/br-config/busybox-yarv.config"
+BR2_LINUX_KERNEL=y
+BR2_LINUX_KERNEL_CUSTOM_VERSION=y
+BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="6.18.64"
+BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
+BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="/home/giacomo/yarv-linux/br-config/linux-yarv-nommu.config"
+BR2_TARGET_ROOTFS_CPIO=y
+BR2_TARGET_ROOTFS_INITRAMFS=y
+# BR2_TARGET_ROOTFS_TAR is not set
+BR2_PACKAGE_HOST_QEMU=y
+BR2_PACKAGE_HOST_QEMU_SYSTEM_MODE=y
+# Explicit 16 KiB FLAT stack for BusyBox (elf2flt default is 4 KiB).
+BR2_ROOTFS_POST_BUILD_SCRIPT="/home/giacomo/yarv-linux/br-config/post-build.sh"

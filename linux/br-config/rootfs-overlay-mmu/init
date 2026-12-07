@@ -1,0 +1,16 @@
+#!/bin/sh
+# PID 1 of the yarv32 MMU initramfs: mount the pseudo filesystems, then run an
+# interactive shell with a controlling tty (Ctrl-C, job control) and respawn it
+# if it exits -- PID 1 must never return.
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /tmp
+mount -t tmpfs -o size=1m tmpfs /tmp
+hostname yarv32
+export HOME=/root PATH=/bin:/sbin:/usr/bin:/usr/sbin TERM=vt100
+cd /
+while true; do
+    setsid cttyhack /bin/sh
+    echo "shell exited, restarting"
+done

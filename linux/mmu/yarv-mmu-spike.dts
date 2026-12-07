@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * yarv32 Linux SoC, MMU build (transition plan step T1, 2026-12-04).
+ * Derived from yarv-uc docs/linux_soc.dts; changes (see NOTES-mmu.md):
+ *   - memory@80000000, 7 MiB (RAM base per D21; the top 1 MiB is OpenSBI's
+ *     and is NOT described, so Linux never maps it -- the core has no PMP)
+ *   - cpu: mmu-type sv32 (S/U are not DT ISA letters: misa reports them)
+ *   - chosen: bootargs, linux,initrd-start/-end (fixed boot layout)
+ *
+ * Boot layout (RAM base B = 0x8000_0000):
+ *   B + 0         kernel Image      (OpenSBI next_addr, next_mode = S)
+ *   B + 4 MiB     initramfs (uncompressed cpio)
+ *   B + 7 MiB - 64 KiB  this DTB    (a1 to OpenSBI, passed on to Linux)
+ *   B + 7 MiB     OpenSBI fw_dynamic (FW_TEXT_START = 0x8070_0000)
+ * linux,initrd-end is filled in by mmu/mkboot.sh from the cpio size.
+ */
+
+/dts-v1/;
+
+/ {
+	#address-cells = <1>;
+	#size-cells = <1>;
+	compatible = "yarv32,linux-spike";
+	model = "yarv32 Linux SoC (Tang Nano 20K), Sv32";
+
+	chosen {
+		bootargs = "earlycon console=ttyS0,115200";
+		stdout-path = "serial0:115200n8";
+		linux,initrd-start = <0x80400000>;
+		linux,initrd-end = <0x80440000>;
+	};
+
+	aliases {
+		serial0 = &uart0;
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		timebase-frequency = <10000000>;
+
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			reg = <0>;
+			compatible = "riscv";
+			mmu-type = "riscv,sv32";
+			riscv,isa = "rv32imac_zicsr_zifencei_zicntr";
+			riscv,isa-base = "rv32i";
+			riscv,isa-extensions = "i", "m", "a", "c", "zicsr", "zifencei", "zicntr";
+			status = "okay";
+
+			cpu0_intc: interrupt-controller {
+				#interrupt-cells = <1>;
+				compatible = "riscv,cpu-intc";
+				interrupt-controller;
+			};
+		};
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x80000000 0x00700000>;
+	};
+
+	soc {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		compatible = "simple-bus";
+		ranges;
+
+		/* Spike 1.1.1-dev (in-tree build) hard-wires its devices here */
+		clint0: clint@2000000 {
+			compatible = "sifive,clint0", "riscv,clint0";
+			reg = <0x02000000 0xc000>;
+			interrupts-extended = <&cpu0_intc 3>, <&cpu0_intc 7>;
+		};
+
+		plic0: interrupt-controller@c000000 {
+			compatible = "sifive,plic-1.0.0", "riscv,plic0";
+			reg = <0x0c000000 0x1000000>;
+			#address-cells = <0>;
+			#interrupt-cells = <1>;
+			interrupt-controller;
+			interrupts-extended = <&cpu0_intc 11>, <&cpu0_intc 9>;
+			riscv,ndev = <31>;
+		};
+
+		uart0: serial@10000000 {
+			compatible = "ns16550a";
+			reg = <0x10000000 0x100>;
+			reg-shift = <0>;
+			reg-io-width = <1>;
+			clock-frequency = <10000000>;
+			current-speed = <115200>;
+			interrupts-extended = <&plic0 1>;
+		};
+	};
+};

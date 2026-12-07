@@ -153,17 +153,23 @@ package rv32_pkg;
     // Supervisor mode (linux-mmu, plan T3 = M11, 2026-12-04). 1 = S-mode,
     // medeleg/mideleg, the S CSRs, sret, MPRV/SUM/MXR, TVM/TSR/TW,
     // mcounteren/scounteren, sfence.vma (a nop until SV32_EN). 0 = the
-    // linux-soc core (M + minimal U), cycle-identical to it. 0 until the
-    // MMU build boots (D52): one variable per PnR run; sim A/B with
-    // -GS_MODE_EN=1.
+    // linux-soc core (M + minimal U), cycle-identical to it. S_MODE_EN /
+    // SV32_EN are the MCU / module defaults (0; sim A/B with -GS_MODE_EN=1).
+    // The SoC top and sim_soc use SOC_S_MODE_EN / SOC_SV32_EN, which ship 1
+    // (D82: the Sv32 MMU build is the SoC default). nommu SoC: sim
+    // VPARAMS="-GS_MODE_EN=0 -GSV32_EN=0", PnR PKG_SET="SOC_S_MODE_EN=0
+    // SOC_SV32_EN=0".
     localparam int unsigned S_MODE_EN = 0;
+    localparam int unsigned SOC_S_MODE_EN = 1;
 
     // Sv32 translation (linux-mmu, plan T5 = M12). Needs S_MODE_EN = 1.
     // 1 = mmu.sv at the CPU ports (ITLB/DTLB + walker), satp.MODE writable,
     // sfence.vma flushes the TLBs and refetches, page faults 12/13/15. 0 =
     // satp Bare only and sfence.vma a nop, cycle-identical to the S core.
-    // Sim A/B with -GSV32_EN=1 (together with -GS_MODE_EN=1).
+    // Sim A/B with -GSV32_EN=1 (together with -GS_MODE_EN=1). SoC: see
+    // SOC_S_MODE_EN above.
     localparam int unsigned SV32_EN = 0;
+    localparam int unsigned SOC_SV32_EN = 1;
     // TLB sizes (entries, power of two). Set by PnR, not by hit rate (D50).
     localparam int unsigned ITLB_N = 4;
     localparam int unsigned DTLB_N = 4;

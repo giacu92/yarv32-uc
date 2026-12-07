@@ -12,8 +12,8 @@ placed at sector 2048 of the SD card model. The real M9 loader ROM copies
 it, then enters OpenSBI with a0 = hartid, a1 = DTB, a2 = &fw_dynamic_info
 (next_addr = kernel, next_mode = S).
 
-The core must be built with S_MODE_EN=1 (make VPARAMS=-GS_MODE_EN=1; this
-script runs $SOC_BIN, which the Makefile target sets to that build).
+The core must be built with S_MODE_EN=1 (the default SoC build since D82,
+sim/soc/obj_soc/Vsim_top after `make`; this script runs $SOC_BIN, else that).
 
 PASS = REGEX (default "T4-OK") appears on the console; the sim is stopped as
 soon as it does. The console is left in <workdir>/sim_uart_tx.txt with a

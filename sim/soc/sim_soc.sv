@@ -68,10 +68,10 @@ module sim_top #(
     parameter int                 EXEC_REDIR_INCYCLE = rv32_pkg::EXEC_REDIR_INCYCLE,
     // -GLSU_LIVE_LOAD=0 captures every bus op (the pre-2026-09-01 LSU).
     parameter int                 LSU_LIVE_LOAD      = rv32_pkg::LSU_LIVE_LOAD,
-    // -GS_MODE_EN=1: supervisor mode (plan T3).
-    parameter int                 S_MODE_EN          = rv32_pkg::S_MODE_EN,
-    // -GSV32_EN=1 (with -GS_MODE_EN=1): Sv32 MMU (plan T5).
-    parameter int                 SV32_EN            = rv32_pkg::SV32_EN,
+    // Supervisor mode (plan T3) and Sv32 MMU (plan T5): on by default, as
+    // top_soc (D82). -GS_MODE_EN=0 -GSV32_EN=0 for the nommu SoC.
+    parameter int                 S_MODE_EN          = rv32_pkg::SOC_S_MODE_EN,
+    parameter int                 SV32_EN            = rv32_pkg::SOC_SV32_EN,
     // -GFE_OUT_REG=1: registered fetch buffer outputs (D80).
     parameter int                 FE_OUT_REG         = rv32_pkg::SOC_FE_OUT_REG,
     // Cache geometry, passed through to cache_cntrl (same names there):

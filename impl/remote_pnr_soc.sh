@@ -45,10 +45,13 @@
 #   SEED_OPTION  set_option name for the seed (default: probed, see above)
 #   PNR_EXTRA    extra Tcl lines inserted before `run pnr`
 #   PKG_SET      rv32_pkg localparam overrides applied to the STAGED copy
-#                only, e.g. PKG_SET="S_MODE_EN=1 SV32_EN=1" -- builds a
-#                knob configuration without editing the working tree (which
+#                only, e.g. PKG_SET="SOC_FE_OUT_REG=0" -- builds a knob
+#                configuration without editing the working tree (which
 #                other runs may be compiling from). Each NAME must match one
 #                `localparam int unsigned NAME = <n>;` line or the run stops.
+#                top_soc reads the SOC_* knobs: S + Sv32 are on by default
+#                (D82); the nommu SoC is PKG_SET="SOC_S_MODE_EN=0
+#                SOC_SV32_EN=0" (S_MODE_EN / SV32_EN are the MCU's).
 #
 # Reports land in impl/runs/<tag>/ (gitignored): run.log, the synthesis
 # report, the PnR timing reports (.tr.html, plain-text .tr.txt and
@@ -200,6 +203,8 @@ ssh "$HOST" "grep -hoE '^ *(SDPB|SDPX9B|DPB|DPX9B|SP|SPX9|pROM|pROMX9|MULT18X18|
     md5sum "$BOOTROM" | sed 's/^/  /'
     echo "PNR_EXTRA: ${PNR_EXTRA:-<none>}"
     echo "PKG_SET: ${PKG_SET:-<none>}"
+    echo "staged SoC knobs: $(sed -nE 's/^\s*localparam int unsigned (SOC_[A-Z0-9_]+|CACHE_HIT_LAT2) = ([0-9]+);.*/\1=\2/p' \
+        "$STAGE/src/rtl/pkg/rv32_pkg.sv" | tr '\n' ' ')"
     grep -h -i -m3 -E 'Max Frequency|Actual Fmax|clk_core +[0-9]' "$OUT"/*.tr.html 2>/dev/null || true
 } >"$OUT/SUMMARY.txt"
 cat "$OUT/SUMMARY.txt"

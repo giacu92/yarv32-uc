@@ -12,7 +12,7 @@ COMPLIANCE_ENV=v (`make compliance-v`) runs instead the sw/compliance/build-v/
 images: the rv32u* suites in riscv-tests' own `v` environment, i.e. as U-mode
 programs under Sv32 paging with an S-mode demand-paging handler (see
 sw/compliance/test_v.mk). Each image is already one unified SDRAM hex. It
-needs a core with S_MODE_EN=1 and SV32_EN=1. Those images carry .bss as
+needs a core with S_MODE_EN=1 and SV32_EN=1 (the default SoC build, D82). Those images carry .bss as
 explicit zeros and so run past 16 KiB, which the PROBE shadow's preload would
 reject: they run with +NOPROBE, and the shadow still captures the kernel's
 store to tohost (it mirrors every LSU store to the low 16 KiB).
@@ -33,12 +33,13 @@ if VENV:
     # ecall-U and the three page faults), so it reaches entry.S's M-mode
     # trap_vector -> wtf() -> terminate(841).
     XFAIL = {'rv32ui-ma_data': '349'}
-# rv32si needs a core built with S_MODE_EN=1 (make compliance VPARAMS=-GS_MODE_EN=1
-# passes S_MODE=1 here). Without S the suite is skipped, not failed.
+# rv32si needs a core built with S_MODE_EN=1. The Makefile passes the build's
+# effective S_MODE / SV32 (default 1 / 1, D82; VPARAMS="-GS_MODE_EN=0
+# -GSV32_EN=0" gives 0 / 0). Without S the suite is skipped, not failed.
 S_MODE = os.environ.get('S_MODE', '') not in ('', '0')
 SV32 = os.environ.get('SV32', '') not in ('', '0')
 if VENV and not (S_MODE and SV32):
-    sys.exit('compliance-v needs VPARAMS="-GS_MODE_EN=1 -GSV32_EN=1"')
+    sys.exit('compliance-v needs an S + Sv32 build (the default; drop -GS_MODE_EN=0 / -GSV32_EN=0)')
 if S_MODE and not SV32 and not VENV:
     XFAIL['rv32si-dirty'] = '7'   # needs Sv32 (A/D bits): passes with SV32_EN=1
 

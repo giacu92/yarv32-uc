@@ -46,10 +46,22 @@ RTL := \
 	$(abspath ..)/spi_flash_model.sv \
 	$(abspath ..)/sd_spi_model.sv \
 	sim_soc.sv
-# VPARAMS: -G overrides for an A/B build, e.g. VPARAMS=-GS_MODE_EN=1. Each
-# distinct VPARAMS builds into its own obj_soc_<hash> (plain obj_soc when
-# empty), and every script target is handed that binary as SOC_BIN.
+# VPARAMS: -G overrides for an A/B build. Each distinct VPARAMS builds into
+# its own obj_soc_<hash> (plain obj_soc when empty), and every script target
+# is handed that binary as SOC_BIN. The default build is S + Sv32
+# (rv32_pkg SOC_S_MODE_EN / SOC_SV32_EN, D82); the nommu SoC is
+# VPARAMS="-GS_MODE_EN=0 -GSV32_EN=0".
 VPARAMS ?=
+# Effective S / Sv32 of the build: the last -GS_MODE_EN= / -GSV32_EN= in
+# VPARAMS, else sim_soc's default, read from the package. compliance.py keys
+# on these (rv32si, xfail list), not on the text of VPARAMS.
+pkg_val = $(shell sed -nE 's/^\s*localparam int unsigned $(1) = ([0-9]+);.*/\1/p' $(CORE)/pkg/rv32_pkg.sv)
+vp_val = $(lastword $(patsubst -G$(1)=%,%,$(filter -G$(1)=%,$(VPARAMS))))
+S_MODE_EFF := $(or $(call vp_val,S_MODE_EN),$(call pkg_val,SOC_S_MODE_EN))
+SV32_EFF := $(or $(call vp_val,SV32_EN),$(call pkg_val,SOC_SV32_EN))
+ifeq ($(S_MODE_EFF)$(SV32_EFF),01)
+$(error SV32_EN=1 needs S_MODE_EN=1 -- the nommu SoC is VPARAMS="-GS_MODE_EN=0 -GSV32_EN=0")
+endif
 OBJ_SOC := obj_soc$(if $(strip $(VPARAMS)),_$(shell printf '%s' '$(strip $(VPARAMS))' | md5sum | cut -c1-8))
 TOP := $(OBJ_SOC)/Vsim_top
 export SOC_BIN := $(abspath $(TOP))
@@ -83,19 +95,17 @@ regress: $(TOP)
 	SOC_PLUSARGS="$(SOC_PLUSARGS) +SDRAM_CLK0" python3 regress.py
 .PHONY: regress
 compliance: $(TOP)
-	S_MODE=$(if $(findstring S_MODE_EN=1,$(VPARAMS)),1,0) \
-	SV32=$(if $(findstring SV32_EN=1,$(VPARAMS)),1,0) python3 compliance.py
+	S_MODE=$(S_MODE_EFF) SV32=$(SV32_EFF) python3 compliance.py
 .PHONY: compliance
 # The rv32u* suites in riscv-tests' `v` environment (U mode under Sv32, S-mode
 # demand paging): build with `make -C ../sw/compliance v RISCV_PREFIX=...`,
-# run with VPARAMS="-GS_MODE_EN=1 -GSV32_EN=1".
+# run on the default (S + Sv32) build.
 compliance-v: $(TOP)
-	COMPLIANCE_ENV=v \
-	S_MODE=$(if $(findstring S_MODE_EN=1,$(VPARAMS)),1,0) \
-	SV32=$(if $(findstring SV32_EN=1,$(VPARAMS)),1,0) python3 compliance.py
+	COMPLIANCE_ENV=v S_MODE=$(S_MODE_EFF) SV32=$(SV32_EFF) python3 compliance.py
 .PHONY: compliance-v
 
-# Boot the nommu kernel to the BusyBox shell (M10). Pass = the shell echoes
+# Boot the nommu kernel to the BusyBox shell (M10). Its regular runs are on
+# the nommu build: make linux VPARAMS="-GS_MODE_EN=0 -GSV32_EN=0". Pass = the shell echoes
 # BOOT-OK. Reports cycles to `Run /bin/sh` and to the first prompt, and the
 # number of misaligned-access traps the kernel took. ~5-10 min of wall time.
 LINUX_IMAGE ?= $(HOME)/yarv-linux/soc/Image
@@ -110,3 +120,8 @@ linux-flash: $(TOP)
 linux-sd: $(TOP)
 	python3 linux.py $(LINUX_IMAGE) linux_sd_run --sd
 .PHONY: linux linux-flash linux-sd
+
+# Effective S / Sv32 of this VPARAMS (sanity check of the parsing above).
+print-config:
+	@echo "VPARAMS='$(VPARAMS)' S_MODE_EN=$(S_MODE_EFF) SV32_EN=$(SV32_EFF) SOC_BIN=$(SOC_BIN)"
+.PHONY: print-config

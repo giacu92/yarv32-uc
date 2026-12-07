@@ -237,8 +237,8 @@ module top_soc #(
         .BP_PUSH_LOOKUP    (rv32_pkg::BP_PUSH_LOOKUP),
         .EXEC_REDIR_INCYCLE(rv32_pkg::EXEC_REDIR_INCYCLE),
         .LSU_LIVE_LOAD     (rv32_pkg::LSU_LIVE_LOAD),
-        .S_MODE_EN         (rv32_pkg::S_MODE_EN),
-        .SV32_EN           (rv32_pkg::SV32_EN),
+        .S_MODE_EN         (rv32_pkg::SOC_S_MODE_EN),
+        .SV32_EN           (rv32_pkg::SOC_SV32_EN),
         .ITLB_N            (rv32_pkg::ITLB_N),
         .DTLB_N            (rv32_pkg::DTLB_N),
         .FE_OUT_REG        (rv32_pkg::SOC_FE_OUT_REG)

@@ -14,7 +14,7 @@ RV32IMAC + Zicsr + Zifencei RISC-V core (+ A, U-mode; optional S-mode and Sv32 M
 
 **Current limiter (MCU run 8 and SoC soc-r17v alike): fetch buffer head → decoder cone.** Every worst setup path starts at a fetch `head_q` bit (fanout 150-300) and goes through the decoder into decode flops, fetch `req_pc_q`/`pc_q`, or the I-mem/I-cache request. The ALU, DSP and regfile are not in the top-25. Routing is 54-63 % of each path, so fanout/placement is the lever. `FE_HEAD_REG=1` (registered head+1) was measured on the SoC: no gain.
 
-**SoC state (2026-12-07, soc-r20v, S + SV32, caches 16 KiB 2-way):** worst setup +1.011 ns, hold +0.313, BSRAM 23/46 (owner cap 25-30); Linux boots on the board from SD (`uname`: 6.18.64 riscv32). SoC CoreMark ~611k cyc/iter (cost is the cache HIT path; working set fits the caches).
+**SoC state (2026-12-07, soc-r23v, S + SV32, caches 16 KiB 2-way, 2-cycle I-cache hits `CACHE_HIT_LAT2=1`):** worst setup +0.823 ns, hold +0.313, BSRAM 23/46 (owner cap 25-30); Linux boots on the board from SD 5/5 (`uname`: 6.18.64 riscv32). Linux CoreMark (2000 iter, `/bin/coremark` in the t8 chain) 56.0 it/s; bare-metal sim ~581k cyc/iter.
 
 ## Structural knobs — `src/rtl/pkg/rv32_pkg.sv`
 
@@ -101,6 +101,6 @@ Running log and decisions: `docs/linux_progress.md`; plan and go/no-go: `docs/li
 
 ## Open work
 - **PHT partly in BSRAM at depth 512?** Run 8's report places `u_bp/pht_q_pht_q_0_0_s` on a BSRAM site. Unverified; bounded to accuracy (never correctness). Close by diffing a sim CoreMark cycle count against the board's at the same ITERATIONS, or grepping the `.vg` (`impl/runs/<tag>/pht_primitives.txt` from the remote scripts). If benign, depth 1024 is worth a run.
-- **SoC timing:** limiter is `head_q` → decoder → `de_q.exception_tval`; next lever is D76 (parked branch, raw-word illegal check). `SV32_PRED_INCYCLE=0` costs 7 % CoreMark and was rejected.
+- **SoC timing:** limiter is the `head_q` cone (→ decoder → `exception_tval`, and → decode predict → fetch address → MMU → cache accept). Splitting it unlocks `CACHE_HIT_LAT2=3` (+12.7 % board CoreMark, closes at +0.040 today); D76 alone does not (soc-r24v). `SV32_PRED_INCYCLE=0` costs 7 % CoreMark and was rejected.
 - FFT / I2S / I2C blocks: sim-verified, never PnR'd on any branch, not instantiated here.
 - Deferred: PMP, cross-word sub-word accesses, vectored-mode interrupt cosim, sequential RVC span bubble (dual-issue), MMIO gap in cosim (Spike has no such devices).

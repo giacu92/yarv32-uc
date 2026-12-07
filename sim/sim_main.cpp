@@ -915,6 +915,7 @@ int main(int argc, char** argv) {
     if (trace_fp) fclose(trace_fp);
 
     if (!no_vcd) tfp->close();
+    top->final();
     delete top;
     delete tfp;
     return wfi_fail_cyc >= 0 ? 1 : 0;

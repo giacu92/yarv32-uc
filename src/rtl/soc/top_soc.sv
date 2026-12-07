@@ -315,6 +315,7 @@ module top_soc #(
     cache_cntrl #(
         .CACHE_SIZE   (CACHE_SIZE),
         .N_WAY        (CACHE_N_WAY),
+        .HIT_LAT2     (2'(rv32_pkg::CACHE_HIT_LAT2)),
         .CLK_FREQ_MHZ (CLK_FREQ_MHZ),
         .SDRAM_INIT_US(SDRAM_INIT_US),
         .BOOTROM_FILE (BOOTROM_FILE)

@@ -126,6 +126,18 @@ package rv32_pkg;
     // line, so the shipping value stays 1.
     localparam int unsigned SV32_PRED_INCYCLE = 1;
 
+    // SoC cache hit latency, accept -> rvalid (cache_cntrl HIT_LAT2, D79,
+    // 2026-12-07), one bit per port: bit 0 = I cache, bit 1 = D cache.
+    // A bit at 0 keeps 3 cycles on every hit, as every build before D79.
+    // A bit at 1 gives 2 cycles on a hit the cache's line predictor vouched
+    // for (rvalid from flops, rdata off the data BSRAMs through one
+    // flop-selected 3:1 mux); other hits and all misses are unchanged.
+    // Shipping 1 (I only, soc-r23v: +0.823 ns, +5.4 % Linux CoreMark on the
+    // board). 3 (I+D) is +12.7 % but closes at +0.040 ns (soc-r21v); 2 (D
+    // only) +6.6 % at +0.600 (soc-r22v). The limiter in all three is the
+    // fetch head_q cone, not the cache. Ignored by the MCU top.
+    localparam int unsigned CACHE_HIT_LAT2 = 1;
+
     // Supervisor mode (linux-mmu, plan T3 = M11, 2026-12-04). 1 = S-mode,
     // medeleg/mideleg, the S CSRs, sret, MPRV/SUM/MXR, TVM/TSR/TW,
     // mcounteren/scounteren, sfence.vma (a nop until SV32_EN). 0 = the

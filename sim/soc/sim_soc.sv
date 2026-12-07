@@ -78,7 +78,9 @@ module sim_top #(
     // -GCACHE_SIZE=14 -GCACHE_N_WAY=4 etc. for a size sweep. Must match
     // top_soc's parameters of the same name for the sim to model the board.
     parameter int                 CACHE_SIZE         = 14,
-    parameter int                 CACHE_N_WAY        = 2
+    parameter int                 CACHE_N_WAY        = 2,
+    // -GCACHE_HIT_LAT2=N: 2-cycle predicted cache hits (D79), bit 0 = I, bit 1 = D.
+    parameter int                 CACHE_HIT_LAT2     = rv32_pkg::CACHE_HIT_LAT2
 ) (
     input  wire       clk_i,
     input  wire       rstn_i,
@@ -239,6 +241,7 @@ module sim_top #(
     cache_cntrl #(
         .CACHE_SIZE   (CACHE_SIZE),
         .N_WAY        (CACHE_N_WAY),
+        .HIT_LAT2     (2'(CACHE_HIT_LAT2)),
         .CLK_FREQ_MHZ (50),
         .SDRAM_INIT_US(SDRAM_INIT_US),
         .BOOTROM_FILE ("")

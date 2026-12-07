@@ -19,16 +19,18 @@ expected to be parameter-gated so it can be left out of it.
 
 ## Gaps, in priority order
 
-| # | Gap | Why it matters for a management core | Effort |
-|---|-----|--------------------------------------|--------|
-| 1 | PMP | U-mode without PMP isolates nothing: a U task can read/write all memory | 1-2 weeks |
-| 2 | Debug (RISC-V Debug Spec 0.13/1.0 + JTAG DTM) | bring-up and field recovery need halt / step / register and memory access | 3-5 weeks |
-| 3 | Deterministic interrupt latency | supervisory loops need bounded response | 1-2 weeks |
-| 4 | Production-grade verification | formal ISA proof + random instruction streams + coverage | 3-4 weeks |
-| 5 | Robustness | watchdog, parity / ECC on state memories | 1-2 weeks |
-| 6 | ASIC portability | regfile and memories are Gowin BSRAM inferences | 1-2 weeks + PD |
+`[x]` marks a sub-item that is already done in the RTL / flow today.
 
-Not a gap: misaligned and cross-word sub-word accesses trap. The privileged
+| # | Gap | Why it matters for a management core | Effort | Status |
+|---|-----|--------------------------------------|--------|--------|
+| 1 | PMP | U-mode without PMP isolates nothing: a U task can read/write all memory | 1-2 weeks | open |
+| 2 | Debug (RISC-V Debug Spec 0.13/1.0 + JTAG DTM) | bring-up and field recovery need halt / step / register and memory access | 3-5 weeks | open |
+| 3 | Deterministic interrupt latency | supervisory loops need bounded response | 1-2 weeks | partial: BP_EN knob and TCM build exist |
+| 4 | Production-grade verification | formal ISA proof + random instruction streams + coverage | 3-4 weeks | partial: riscv-tests, Spike cosim, oracles |
+| 5 | Robustness | watchdog, parity / ECC on state memories | 1-2 weeks | open |
+| 6 | ASIC portability | regfile and memories are Gowin BSRAM inferences | 1-2 weeks + PD | partial: rPLL in tops only, reset synchronizer |
+
+[x] Not a gap: misaligned and cross-word sub-word accesses trap. The privileged
 spec allows the EEI to trap them; keep as is.
 
 ## 1. PMP
@@ -110,13 +112,14 @@ Ibex/Rocket setup).
 
 ## 3. Deterministic interrupt latency
 
-- Management build defaults: `BP_EN=0` (or keep it — measure jitter first),
-  no caches (BSRAM I/D TCM as today on the MCU).
+- [x] Knobs exist: `BP_EN=0` disables prediction, and the MCU top already
+  runs from BSRAM I/D TCM without caches. Open: choose the management
+  build's defaults after measuring jitter.
 - Make "a pending interrupt does not preempt a mem op" bounded: document and
   measure worst-case latency (longest non-interruptible op = 32-cycle DIV +
   peripheral access with AXI back-pressure); consider making DIV
   interruptible (abort and restart) if the bound matters.
-- Vectored `mtvec` mode is implemented but never cosimmed: add the cosim
+- [x] Vectored `mtvec` mode is implemented. Open: it was never cosimmed; add the cosim
   (closes a deferred item).
 - Optional: CLIC (Smclic) for per-interrupt priority and preemption; only if
   a user needs nested interrupts in hardware — PLIC + software nesting is
@@ -135,7 +138,8 @@ Ibex/Rocket setup).
   needed) or riscv-torture, with traps, interrupts, PMP and CSR churn.
 - **Coverage:** Verilator `--coverage` line/toggle on regress + compliance +
   random; target the control FSMs and trap paths.
-- Keep the existing gates (regress, compliance, cosim) as CI.
+- [x] Existing gates: `make regress`, `make compliance` (riscv-tests),
+  Spike cosim, SoC regress/compliance. Open: run them as CI.
 
 ## 5. Robustness
 
@@ -152,9 +156,10 @@ Ibex/Rocket setup).
   also gets a runtime reset.
 - Memory wrappers: all BSRAM inferences behind one wrapper module per
   shape, so an ASIC flow swaps in SRAM macros.
-- Keep FPGA primitives (rPLL) in the board tops only (already true).
-- Reset: document the reset strategy (async assert / sync deassert), add a
-  reset synchronizer at the top.
+- [x] FPGA primitives (rPLL) live in the board tops only.
+- [x] Reset synchronizer at the top (`top_module.sv` `rst_sync`, deassert
+  synchronized to `clk_core`, held while the PLL is unlocked). Open:
+  document the reset strategy for an ASIC (async assert).
 - Re-time on the target library; the FPGA critical path (fetch head →
   decode cone) will likely not be the ASIC one.
 

@@ -21,8 +21,8 @@ cited from code and other docs and are kept.
 3. Both routes are done and board-verified: nommu Linux 6.18 (soc-r3,
    2026-11-27) and OpenSBI 1.8 + Linux 6.18 Sv32 (soc-r13v 5/5, soc-r17v
    3/3 + SD boot).
-4. T7 verdict on the MMU build: **CONDITIONAL**, timing only — +0.280 ns at
-   50 MHz against the +0.7 ns GO line (§6.6).
+4. T7 verdict on the MMU build: **GO on every row** with soc-r19v (+1.495 ns),
+   pending one board boot of that bitstream (§6.6).
 
 ---
 
@@ -211,7 +211,7 @@ limiter.
 | Free LUT4 | soc-r13v: 12 898 / 20 736 used (62%), **38% free** | **GO** |
 | Free FF | 4 883 / 15 915 used (31%), 69% free | **GO** |
 | Free BSRAM | 15 / 46 used (12 SP, 1 SDPB, 2 pROM), 31 free; DSP 1 MULT36X36; unchanged in soc-r17v | **GO** |
-| Timing | **soc-r17v: +0.280 ns worst setup, +0.316 ns hold, 50 MHz, 0 violated endpoints.** soc-r13v +0.079 ns was confirmed byte for byte by the re-run soc-r14v (D4). Between netlists the placement noise is ~1.5 ns (an untouched path measured -0.882 / -1.37 / -2.39 ns in soc-r9v / r10v / r11v) | **CONDITIONAL** (≥ 40 MHz with < +0.7 ns) |
+| Timing | **soc-r19v (D75 + D77): +1.495 ns worst setup, +0.211 ns hold, 50 MHz, 0 violated endpoints**, one run (deterministic under D4). Before: soc-r17v +0.280 ns. soc-r13v +0.079 ns was confirmed byte for byte by the re-run soc-r14v (D4). Between netlists the placement noise is ~1.5 ns (an untouched path measured -0.882 / -1.37 / -2.39 ns in soc-r9v / r10v / r11v) | **CONDITIONAL** **GO** (≥ +0.7 ns since soc-r19v) |
 | Limiter location | soc-r17v: no path of the 25 worst touches the cache or a TLB; all start at fetch `head_q[1]` / `head_q[2]` and end at decode `de_q.exception_tval` / `exception` / `illegal` or at fetch `req_pc_q` — the BSRAM build's own limiter. (In soc-r13v the worst path ended at the cache's `slot_lookup_q`, which was judged CONDITIONAL; registering the request at the cache input removed it) | **GO** |
 | Boot time | Board UART: 150 s of transfer for the 1 731 301-byte chain, program-to-prompt 161-162 s (soc-r13v), 164 s (soc-r17v). **Board SD (soc-r17v): shell ~13 s after SRAM programming started, 3.5 s after the UART was opened.** Sim SD path: prompt at 212.4 M cycles = 4.25 s | **GO** |
 | Boot reliability | soc-r13v **5/5** over the UART (kernel `Run /bin/sh` at 0.945413 s in all five); soc-r17v 3/3 over the UART plus one SD boot. Failed attempts before these were host-flow faults (programmer/UART order, stale input, `--no-wait` before the loader's `Y`), not the design | **GO** |
@@ -223,7 +223,7 @@ and builds with `SV32_EN = 0` keep the fast paths. Cache input register:
 0 cycles on cached code, CoreMark on the SoC 611 504 cyc/iter on both
 pins.
 
-**Verdict: CONDITIONAL — timing is the only CONDITIONAL row.**
+**Verdict: GO on every row since soc-r19v (2026-12-07), pending one board boot of the r19v bitstream.** It was CONDITIONAL on timing alone until then.
 
 Actions:
 1. ~~D4 confirmation re-run~~ — done (soc-r14v, byte-identical).
@@ -232,8 +232,9 @@ Actions:
    `FE_HEAD_REG = 1` (soc-r15v, +0.011, no gain); no in-cycle predicted
    launch under SV32 (soc-r16v, +0.643 but +7.3% CoreMark cycles, not
    shipped, D74); request registered at the cache input (soc-r17v,
-   +0.280, shipped). Remaining limiter: `head_q` through the decoder cone.
-   Next: the §6.5 fallbacks in order.
+   +0.280, shipped); in-flight PC slots loaded without the launch (D75,
+   soc-r18v +0.649); MMU I-stage on the split ready (D77, soc-r19v
+   **+1.495**). Done.
 4. Optional, each its own A/B and only after item 3: VIPT lookup inside the
    cache (live load launch under translation), Sstc, larger TLBs.
 

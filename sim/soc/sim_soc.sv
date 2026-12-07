@@ -71,7 +71,14 @@ module sim_top #(
     // -GS_MODE_EN=1: supervisor mode (plan T3).
     parameter int                 S_MODE_EN          = rv32_pkg::S_MODE_EN,
     // -GSV32_EN=1 (with -GS_MODE_EN=1): Sv32 MMU (plan T5).
-    parameter int                 SV32_EN            = rv32_pkg::SV32_EN
+    parameter int                 SV32_EN            = rv32_pkg::SV32_EN,
+    // Cache geometry, passed through to cache_cntrl (same names there):
+    // log2 of the bytes PER CACHE -- the I and D caches always share one
+    // size -- and the associativity. Defaults are the shipping 8 KiB 2-way;
+    // -GCACHE_SIZE=14 -GCACHE_N_WAY=4 etc. for a size sweep. Must match
+    // top_soc's parameters of the same name for the sim to model the board.
+    parameter int                 CACHE_SIZE         = 13,
+    parameter int                 CACHE_N_WAY        = 2
 ) (
     input  wire       clk_i,
     input  wire       rstn_i,
@@ -230,6 +237,8 @@ module sim_top #(
     wire [31:0] sd_dq;
 
     cache_cntrl #(
+        .CACHE_SIZE   (CACHE_SIZE),
+        .N_WAY        (CACHE_N_WAY),
         .CLK_FREQ_MHZ (50),
         .SDRAM_INIT_US(SDRAM_INIT_US),
         .BOOTROM_FILE ("")
@@ -649,6 +658,9 @@ module sim_top #(
     int     evt_log_fd;
     longint sim_cyc_q;
     logic   mis_q;
+    // Cache statistics counters (see below the TX logger).
+    longint cs_ilook_q, cs_imiss_q, cs_dlook_q, cs_dmiss_q, cs_wb_q;
+    logic   cs_wb_st_q;
 
     initial begin
         uart_log_fd = $fopen("sim_uart_tx.txt", "w");
@@ -671,7 +683,41 @@ module sim_top #(
             $fwrite(uart_log_fd, "%c", u_uart.wdata_eff[7:0]);
             $fflush(uart_log_fd);
             $fwrite(evt_log_fd, "U %0d %02x\n", sim_cyc_q, u_uart.wdata_eff[7:0]);
+            // Cache counters with every console newline, so a run stopped
+            // at any line (linux.py / opensbi.py SIGTERM it) has a snapshot.
+            if (u_uart.wdata_eff[7:0] == 8'h0a) begin
+                $fwrite(evt_log_fd, "C %0d %0d %0d %0d %0d %0d\n", sim_cyc_q, cs_ilook_q,
+                        cs_imiss_q, cs_dlook_q, cs_dmiss_q, cs_wb_q);
+            end
             $fflush(evt_log_fd);
+        end
+    end
+
+    // Cache statistics (sim only), read off cache_cntrl's internals:
+    //   look = tag lookups answered for a CPU request (cache_rsp_pulse),
+    //   miss = those answers that missed (refill follows),
+    //   wb   = dirty-line writebacks started (S_WB_READ = 4'd2 entered; includes
+    //          the fence.i flush's).
+    // Uncached / bypass traffic (boot ROM, CACHE_BYPASS loads) is in none.
+    // Logged as "C <cycle> ilook imiss dlook dmiss wb" lines in
+    // sim_events.txt, one per console newline; the last line is the total.
+    always_ff @(posedge clk_i) begin
+        if (!rstn_i) begin
+            cs_ilook_q <= 0;
+            cs_imiss_q <= 0;
+            cs_dlook_q <= 0;
+            cs_dmiss_q <= 0;
+            cs_wb_q    <= 0;
+            cs_wb_st_q <= 1'b0;
+        end else begin
+            cs_wb_st_q <= (u_cache.state_q == 4'd2);
+            if (u_cache.cache_rsp_pulse[0]) cs_ilook_q <= cs_ilook_q + 1;
+            if (u_cache.cache_rsp_pulse[0] && !u_cache.cache_hit_pulse[0])
+                cs_imiss_q <= cs_imiss_q + 1;
+            if (u_cache.cache_rsp_pulse[1]) cs_dlook_q <= cs_dlook_q + 1;
+            if (u_cache.cache_rsp_pulse[1] && !u_cache.cache_hit_pulse[1])
+                cs_dmiss_q <= cs_dmiss_q + 1;
+            if ((u_cache.state_q == 4'd2) && !cs_wb_st_q) cs_wb_q <= cs_wb_q + 1;
         end
     end
 `endif

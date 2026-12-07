@@ -8,22 +8,22 @@ replaced is in git history (`git log -- docs/linux_progress.md`).
 
 ---
 
-## 1. Current status (2026-12-06)
+## 1. Current status (2026-12-07)
 
-Two Linux builds, both board-verified, on two branches:
+Two Linux builds, both board-verified, both on `main` (they differ only in
+`PKG_SET`):
 
 | | nommu (`linux-soc`) | MMU (`linux-mmu`) |
 |---|---|---|
 | Software | Linux 6.18.64 nommu, M-mode, BusyBox | OpenSBI 1.8.1 `fw_dynamic` → Linux 6.18.64 Sv32 in S → BusyBox in U |
 | Core knobs | `S_MODE_EN = SV32_EN = 0` | `S_MODE_EN = SV32_EN = 1` (via `PKG_SET`), ITLB 4 / DTLB 4, `SV32_PRED_INCYCLE = 1`, `FE_HEAD_REG = 0` |
-| Bitstream | soc-r3 (board boot, UART), soc-r4 (SD loader, +0.311 ns) | **soc-r17v**: +0.280 ns worst setup, +0.316 ns hold, 50 MHz, cache pin `ba47452` |
+| Bitstream | soc-r3 (board boot, UART), soc-r4 (SD loader, +0.311 ns) **soc-r19v** (D75 + D77): +1.495 ns worst setup, +0.211 ns hold, 50 MHz; soc-r17v (+0.280) is the last board-verified one |
 | Board | Booted to a shell on soc-r3 over the UART loader (2026-11-27) | soc-r13v: 5/5 UART boots, 161-162 s program-to-prompt. **soc-r17v: 3/3 UART boots (164 s each) + SD boot** (`KKKKK`, shell 3.5 s after the UART was opened, ~13 s from the start of SRAM programming) |
 | Sim | `make -C sim/soc linux`: `Run /bin/sh` 51 272 437 cyc, prompt 73 149 888; `linux-sd`: prompt 198.5 M cyc (3.97 s) | SD chain via `opensbi.py`: loader `K` 89.7 M, OpenSBI banner 126.8 M, kernel 145.3 M, `Enter 'help'` 212 390 519 cyc (4.25 s) |
 
-`rv32_pkg` defaults stay `S_MODE_EN = SV32_EN = 0`: the T7 verdict
-(`linux_assessment.md` §6.6) is CONDITIONAL, and only the timing row
-(+0.280 ns against the +0.7 ns GO line) keeps the MMU build from being the
-Linux SoC default.
+`rv32_pkg` defaults stay `S_MODE_EN = SV32_EN = 0`. With soc-r19v every
+T7 row reads GO (`linux_assessment.md` §6.6) once r19v boots on the board;
+making the MMU build the default is then the owner's call.
 
 Resources (GowinSynthesis, soc-r13v, S + SV32): logic 12 898 / 20 736
 (62%), FF 4 883 / 15 915, BSRAM 15 / 46, DSP 1 MULT36X36. soc-r17v: BSRAM
@@ -115,7 +115,9 @@ loader falls back to the UART if the card is absent or a CRC fails.
 | soc-r14v | D4 confirmation of r13v (`680830d`) | +0.079 | +0.316 | `timing_paths` byte-identical to r13v |
 | soc-r15v | `FE_HEAD_REG = 1` (D48) | +0.011 | +0.232 | no gain; still ends at `slot_lookup_q` |
 | soc-r16v | `SV32_PRED_INCYCLE = 0` (D74) | +0.643 | +0.313 | +7.3% CoreMark cycles; not shipped |
-| **soc-r17v** | cache input register (`ba47452`) | **+0.280** | +0.316 | cache gone from the 25 worst; `head_q → decoder → de_q.exception_tval / illegal`, `req_pc_q`. **Shipping** |
+| soc-r17v | cache input register (`ba47452`) | +0.280 | +0.316 | cache gone from the 25 worst; `head_q → decoder → de_q.exception_tval / illegal`, `req_pc_q`. Board 3/3 + SD |
+| soc-r18v | + D75 (fetch in-flight PC slots) | +0.649 | +0.315 | `req_pc_q` CE group gone; new worst: target bit 23 → MMU → I-cache `ready` → `is_v_q` |
+| **soc-r19v** | + D77 (MMU split ready) | **+1.495** | +0.211 | `de_q.is_sc → PLIC insvc_q` +1.495/+1.557, then the decoder group at +1.77..+2.22; nothing from the target adder into the I side. One run |
 
 MCU-side checkpoints queued on 2026-11-22 (`m0-main-b96a49b`,
 `m1a/m1b/m1c`) are not recorded as run; see §6.
@@ -224,6 +226,10 @@ MCU-side checkpoints queued on 2026-11-22 (`m0-main-b96a49b`,
 | D72 | 12-05 | Peri request driven only by the captured launch, zero otherwise — removes the live EA from bridge awaddr |
 | D73 | 12-05 | Fetch launch off flop-only cached/uncached cache readies, address bit 23 as the last 2:1; `pc_q` advances on `launch_seq` |
 | D74 | 12-05 | `SV32_PRED_INCYCLE` knob; ships at 1 (owner) — 0 gave +0.643 ns but +7.3% CoreMark and still missed +0.7 ns |
+| D75 | 12-07 | Fetch `req_pc_q`/`req_pc2_q` load whenever their slot is free, launch or not: the CE is flop-only (the late `launch`, carrying target bit 23, was the end of r17v's second group). Shadow launch-only FIFO asserted equal on every occupied slot. 0 cycles |
+| D76 | 12-07 | **Parked, not merged** (branch `d76-illegal-parked` in the timing worktree): illegal check straight from the raw word / compressed half, tval selected without the illegal decision. Proven exhaustively vs expand-then-check; not PnR'd — the next lever if margin is needed |
+| D77 | 12-07 | MMU I-stage (`is_v_q`) clears on the cache's flop-only split ready picked by the translated address bit, not on the address-muxed `ready`. Asserted equal when the send fires; swapped-ready mutant caught by `sv32_ops`. 0 cycles |
+| D78 | 12-07 | `CACHE_SIZE` / `CACHE_N_WAY` pass-through in `top_soc` / `sim_soc` (one size for I and D). Sweep, Linux MMU boot from SD to `/ # ` (8 KiB 263.1 M cyc; after the uncached loader: 161.5 M): 16 KiB 2-way −3.0 % (−4.9 %), 23/46 BSRAM; 32 KiB −4.8 % (−7.8 %), 39/46; 16 KiB 4-way −0.6 % — the 1-bit round-robin pointer only ever evicts ways 0/1. CoreMark unchanged. **Owner: 16 KiB 2-way, BSRAM cap 25-30 of 46** |
 
 ---
 
@@ -271,16 +277,15 @@ MCU-side checkpoints queued on 2026-11-22 (`m0-main-b96a49b`,
 
 ## 7. Open items
 
-1. **Timing margin to ≥ +0.7 ns** for the MMU build (T7 action 3). Limiter:
-   fetch `head_q` through the decoder cone (soc-r17v). Fallbacks in order
-   (`linux_assessment.md` §6.5): a cycle on the fetch → cache accept,
-   smaller TLBs, PHT depth, lower clock.
+1. ~~Timing margin to ≥ +0.7 ns~~: soc-r19v +1.495 ns (D75 + D77). Board
+   boot of the r19v bitstream pending. Next lever if needed: D76 (parked).
 2. **Make the MMU build the Linux SoC default** once §6.6 reads GO.
 3. T6 userspace program using `rdtime` and `fork` (never run); the plan's
    `make linux-mmu` target was never added (`opensbi.py` does the job).
 4. Optional T7 items, each its own PnR A/B: VIPT lookup in the cache (live
    load launch under translation), Sstc, larger TLBs.
-5. Performance: cache hit latency (the CoreMark lever on the SoC); miss
+5. Performance: caches to 16 KiB 2-way (D78, PnR pending); cache hit
+   latency 3 → 2 cycles (owner request, in progress as D79); miss
    cuts left are early restart, CL=2 (unchecked on this die), issuing from
    S_IDLE.
 6. SDRAM I/O timing constraints (D47) once the die's tAC/tOH are known.

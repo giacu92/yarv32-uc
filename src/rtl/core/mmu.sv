@@ -360,6 +360,9 @@ module mmu #(
     assign c_ifault_pf_o = if_pf_q;
 
     wire i_take = !i_pass && c_ireq_i.valid && !is_v_q && i_xlate;
+    // The I-mem's ready for the translated send, from its flop-only split
+    // readies and the translated address (TLB + is_va_q, no fetch input).
+    wire i_send_rdy = i_pa[IFETCH_NC_BIT] ? m_irdy_nc_i : m_irdy_c_i;
     wire i_cache_hs = m_ireq_o.valid && m_irsp_i.ready;
     wire i_cache_rsp = m_irsp_i.rvalid && c_ireq_i.rready;
     wire i_inject_hs = i_inject && c_ireq_i.rready;
@@ -547,7 +550,14 @@ module mmu #(
             // is_v_q is 0 whenever the pass-through drives the I-mem, so the
             // clear uses the translated send only (no pass-through handshake
             // on this flop's D input).
-            if (i_send && m_irsp_i.ready) is_v_q <= 1'b0;
+            // The ready is the I-mem's split one, selected by the stage's own
+            // physical address (D77): when i_send is high the I-mem address
+            // IS i_pa, so this equals m_irsp_i.ready -- but m_irsp_i.ready is
+            // selected by m_ireq_o.addr, which synthesis cannot tell from the
+            // pass-through address, i.e. fetch's issue address and through it
+            // the decode predictor's target adder. That was soc-r18v's worst
+            // path (head_q -> pred_dir_target[23] -> is_v_q, +0.649 ns).
+            if (i_send && i_send_rdy) is_v_q <= 1'b0;
             if (i_inject_hs) begin
                 is_v_q <= 1'b0;
                 if_v_q <= 1'b0;
@@ -583,6 +593,11 @@ module mmu #(
             else $fatal(1, "mmu: fault injected while an I-mem response is owed");
             assert (!(ic_out_q == 2'd3))
             else $fatal(1, "mmu: more than two I-mem requests outstanding");
+            // D77: the translated send's ready from the split readies equals
+            // the I-mem's single ready whenever it is used.
+            assert (!i_send || (i_send_rdy == m_irsp_i.ready))
+            else $fatal(1, "mmu: D77 split ready %0d vs ready %0d (pa=%08x)",
+                        i_send_rdy, m_irsp_i.ready, i_pa);
         end
 `endif
 

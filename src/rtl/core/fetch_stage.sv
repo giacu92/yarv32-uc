@@ -672,11 +672,24 @@ module fetch_stage #(
         //   0 -> the launch becomes the oldest   (req_pc_q)
         //   1 -> the launch becomes the younger  (req_pc2_q)
         // inflight_q == 2 implies no launch this cycle (bus_issue gate).
+        //
+        // The slot the launch WOULD fill is loaded whether or not the launch
+        // happens (D75). launch is the last-arriving signal in fetch: it
+        // carries the issue address's region bit (IFETCH_NC_BIT) from the
+        // decode predictor's target adder, and as the enable of 32 + 32
+        // flops it was the end of soc-r17v's second path group (`head_q ->
+        // pred_dir_target -> launch -> req_pc_q` CE, +0.315 ns). Without a
+        // launch the loaded slot is free -- occupancy after this cycle is
+        // inflight_q - rsp_cap, i.e. 0 for req_pc_q and 1 for req_pc2_q, so
+        // the slot holds no outstanding read and nothing reads it until a
+        // later launch overwrites it. The enable is then flop-only
+        // (inflight_q, rsp_cap). Every reader of req_pc_q / req_pc2_q is
+        // qualified by a response (do_rsp) or the inflight_q == 2 shift, and
+        // the old form is kept below as a shadow FIFO and asserted equal on
+        // every occupied slot.
         if (rsp_cap && (inflight_q == 2'd2)) req_pc_d = req_pc2_q;
-        if (launch) begin
-            if (inflight_q == {1'b0, rsp_cap}) req_pc_d = issue_addr;
-            else req_pc2_d = issue_addr;
-        end
+        if (inflight_q == {1'b0, rsp_cap}) req_pc_d = issue_addr;
+        else if (inflight_q == 2'd1) req_pc2_d = issue_addr;
 
         // A redirect-cycle launch defers the pc advance to the next cycle.
         // Only an in-cycle launch does that: when the execute redirect is held
@@ -865,6 +878,45 @@ module fetch_stage #(
             // blocking.
             assert (({1'b0, count_q} + {2'b0, twice_inflight}) <= 5'd8)
             else $fatal(1, "fetch: reserved > 8 (count=%0d inflight=%0d)", count_q, inflight_q);
+        end
+    end
+
+    // D75 equivalence: the pre-D75 in-flight PC FIFO, written only on a
+    // launch, as a shadow. Every OCCUPIED slot must agree with the
+    // speculatively loaded one: req_pc_q while inflight_q >= 1, req_pc2_q
+    // while inflight_q == 2. (A free slot may differ; nothing reads it.)
+    logic [XLEN-1:0] ref_req_pc_q, ref_req_pc2_q;
+    always_ff @(posedge clk_i) begin
+        if (!rstn_i) begin
+            ref_req_pc_q  <= '0;
+            ref_req_pc2_q <= '0;
+        end else begin
+            if (rsp_cap && (inflight_q == 2'd2)) ref_req_pc_q <= ref_req_pc2_q;
+            if (launch) begin
+                if (inflight_q == {1'b0, rsp_cap}) ref_req_pc_q <= issue_addr;
+                else ref_req_pc2_q <= issue_addr;
+            end
+        end
+    end
+    always_ff @(posedge clk_i) begin
+        if (rstn_i) begin
+            assert ((inflight_q == 2'd0) || (req_pc_q == ref_req_pc_q))
+            else
+                $fatal(
+                    1,
+                    "fetch: D75 req_pc_q %08h differs from the launch-only form %08h (inflight=%0d)",
+                    req_pc_q,
+                    ref_req_pc_q,
+                    inflight_q
+                );
+            assert ((inflight_q != 2'd2) || (req_pc2_q == ref_req_pc2_q))
+            else
+                $fatal(
+                    1,
+                    "fetch: D75 req_pc2_q %08h differs from the launch-only form %08h",
+                    req_pc2_q,
+                    ref_req_pc2_q
+                );
         end
     end
 `endif

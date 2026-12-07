@@ -46,7 +46,15 @@ import rv32_pkg::*;
  * instances u_*.
  */
 
-module top_soc (
+module top_soc #(
+    // Cache geometry, passed through to cache_cntrl: log2 of the bytes PER
+    // CACHE (I and D always share one size) and the associativity. Defaults
+    // are the shipping 8 KiB 2-way; sim_soc.sv has the same two parameters
+    // and the two must agree for the sim to model the board. Data arrays
+    // are 64-bit-wide BSRAM per way, tags one 16-bit word per set per way.
+    parameter int CACHE_SIZE  = 13,
+    parameter int CACHE_N_WAY = 2
+) (
     // 25 MHz reference clock from the MS5351M (CLK0, PIN10, LVCMOS33).
     input wire clk_i,
     // Board reset button S1 (PIN88), ACTIVE HIGH on this board.
@@ -304,6 +312,8 @@ module top_soc (
     end
 
     cache_cntrl #(
+        .CACHE_SIZE   (CACHE_SIZE),
+        .N_WAY        (CACHE_N_WAY),
         .CLK_FREQ_MHZ (CLK_FREQ_MHZ),
         .SDRAM_INIT_US(SDRAM_INIT_US),
         .BOOTROM_FILE (BOOTROM_FILE)

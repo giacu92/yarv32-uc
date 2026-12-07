@@ -98,10 +98,10 @@
 // (YarvMon) can be driven from the harness instead of parking forever in
 // its uart_getc() poll.
 //
-// BIT_CYCLES must match the UART instance in sim_top: the divisor resets
-// to CLK_FREQ_HZ/BAUD_RATE - 1 (50 MHz / 10 MHz - 1 = 4), and the RX
-// engine samples one bit every div+1 = 5 clocks. Sending faster would
-// smear frames; slower would sample the wrong bit.
+// BIT_CYCLES must match the UART instance in sim_top: the 16550 runs one
+// bit every 16 x DL clocks, and sim_top's default (50 MHz, 3.125 MBaud)
+// gives DL = 1, i.e. 16 clocks. Sending faster would smear frames; slower
+// would sample the wrong bit.
 //
 // Pacing: by default a new frame only starts while the UART's RX FIFO has
 // room, so the stimulus can never provoke RX_OVERRUN. UART_RX_PACED=0
@@ -111,9 +111,9 @@
 // ---------------------------------------------------------------------
 class UartRxDriver {
 public:
-    // Clocks per bit. Must match the UART instance: default 5 for the fast
-    // sim divisor, or 217 for the board-accurate 25 MHz / 115200 build
-    // (UART_BIT_CYCLES env, paired with -GUART_CLK_HZ / -GUART_BAUD).
+    // Clocks per bit. Must match the UART instance: default 16 for the fast
+    // sim divisor, or 432 for the board-accurate 50 MHz / 115200 build
+    // (DL = 27; UART_BIT_CYCLES env, paired with -GUART_CLK_HZ / -GUART_BAUD).
     static int bit_cycles() {
         const char *e = getenv("UART_BIT_CYCLES");
         return e ? atoi(e) : 16;  // linux-soc 16550: 16 x DL clocks, DL = 1

@@ -36,8 +36,8 @@ module sim_top #(
     // rv32_pkg, unlike the four structural knobs below: the package carries
     // the BOARD baud (115200) and the sim wants a fast one.
     // The defaults keep the sim fast
-    // (5 clocks per bit); pass the board's real numbers
-    // (25_000_000 / 115_200 -> 217 clocks per bit) to check the RX
+    // (16 clocks per bit); pass the board's real numbers
+    // (50_000_000 / 115_200 -> DL 27, 432 clocks per bit) to check the RX
     // sampling phase at the divisor the hardware actually uses.
     parameter int unsigned UART_CLK_HZ        = 50_000_000,
     // 16550 semantics (axi4_lite_uart16550): one bit = 16 x DL clocks, so

@@ -30,12 +30,10 @@ module alu #(
     // Functionally identical -- this exists so a PnR run can move one
     // variable at a time (see the note above the MUL block).
     //
-    // The default is 0 because 1 MEASURED WORSE: -2.52 ns, 49.6 -> 44.1 MHz
-    // on the 2026-09-01 PnR run (the MUL block records why). It used to
-    // default to 1 here, which was harmless only because rv32_pkg's
-    // MUL_SHARED_DSP = 0 overrides it on every real instantiation -- a
-    // standalone instance of this module, or a new one that forgot to thread
-    // the knob, silently got the slower form.
+    // The default equals rv32_pkg::MUL_SHARED_DSP (1, frozen MCU run 8).
+    // 1 measured worse on the 2026-09-01 PnR run (-2.52 ns) while the MUL
+    // was the limiter; once the limiter moved to the fetch/decode cone, run 8
+    // shipped 1 (the MUL block records the history).
     parameter int unsigned MUL_SHARED_DSP = 1
 ) (
     input wire clk_i,

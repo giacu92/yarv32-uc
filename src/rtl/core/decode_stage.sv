@@ -76,8 +76,9 @@ import rv32_pkg::*;
  *     (squashed by dec_illegal); execute qualifies the actual write.
  *
  * Opcodes that decode to illegal=1 (execute raises the illegal-instruction
- * trap): real atomics and RV64-only Zilx encodings under OPC_AMO, reserved
- * funct3 values, sfence.vma (no VM), a CSR access to an unimplemented
+ * trap): RV64-only Zilx encodings under OPC_AMO (rv32 A is
+ * decoded), reserved funct3 values, sfence.vma without S_MODE_EN, in U,
+ * or in S with mstatus.TVM, a CSR access to an unimplemented
  * address or a write to a read-only one, and any unknown opcode. OPC_MISC_MEM
  * (fence / fence.i) and OPC_SYSTEM funct3=0 (ecall / ebreak / mret / wfi) are
  * decoded and retired -- they ride sys_op to execute.

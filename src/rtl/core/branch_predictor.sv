@@ -20,8 +20,8 @@ import rv32_pkg::*;
  *
  * Timing rule: the lookup depends ONLY on the PC and the GHR — never on
  * register data — so it sits off the `regfile -> forward mux -> branch
- * compare -> PC redirect` critical path. The PHT (128x2b), the GHR (7b) and
- * the RAS (8x32b) are all flops read combinationally, so no cycle is added to
+ * compare -> PC redirect` critical path. The PHT (BP_PHT_DEPTH x 2b, 512 today),
+ * the GHR (BP_GHR_W, 9) and the RAS (BP_RAS_DEPTH x 32b, 8) are read combinationally, so no cycle is added to
  * the frontend (note §11).
  *
  * Training happens ONLY at resolve (the execute training port), never on

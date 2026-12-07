@@ -53,7 +53,8 @@ import rv32_pkg::*;
  *
  * Current limitations:
  *
- *   - No trap delegation / PMP / S-U mode (machine mode only).
+ *   - No PMP. M + U always; S-mode, delegation and Sv32 with
+ *     S_MODE_EN / SV32_EN (see trap_unit.sv, mmu.sv).
  *   - A misaligned access (LH/LHU at addr[0]=1, LW/SW at addr[1:0]!=0)
  *     raises a load/store-address-misaligned sync trap; a sub-word
  *     access crossing a word boundary is not handled.

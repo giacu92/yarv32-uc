@@ -58,7 +58,8 @@ module rv32imac_zicsr_zifencei #(
     // operands (default, fewer mux levels behind the DSP); 0 = three 32x32
     // products with a 4-way mux on their results (the historical form).
     // Functionally identical -- exists so PnR can move one variable per run.
-    parameter int MUL_SHARED_DSP = 0,
+    // Default = rv32_pkg::MUL_SHARED_DSP (every top passes the package value).
+    parameter int MUL_SHARED_DSP = 1,
     // Where the PHT direction bit is read. 0 = at decode, with the live GHR
     // (default, and what ships); 1 = at instruction-buffer PUSH time, carried
     // in the entry -- takes the PHT array read off decode's redirect path and

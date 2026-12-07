@@ -24,13 +24,14 @@ Linux (none) 6.18.64 #1 Fri Dec  4 20:58:26 CET 2026 riscv32
 
 | | Result |
 |---|---|
-| CoreMark | **2.40 CoreMark/MHz** (416 331 cycles/iteration, 2000 iterations on the board, `crcfinal 0x4983`) |
-| Dhrystone | **1.04–1.05 DMIPS/MHz** (537–543 cycles/iteration, depending on GCC version) |
-| Core Fmax | **53.26 MHz** after place & route against the 50 MHz constraint (+1.224 ns worst setup) |
+| CoreMark (MCU) | **2.40 CoreMark/MHz** (416 331 cycles/iteration, 2000 iterations on the board, `crcfinal 0x4983`) |
+| Dhrystone (MCU) | **1.04–1.05 DMIPS/MHz** (537–543 cycles/iteration, depending on GCC version) |
+| Core Fmax (MCU) | **53.26 MHz** after place & route against the 50 MHz constraint (+1.224 ns worst setup) |
+| Linux SoC timing | +2.269 ns worst setup at 50 MHz (S + Sv32 build); CoreMark under Linux 59.95 it/s |
 | Linux | 6.18 **nommu** (M + U mode) and **Sv32** (OpenSBI 1.8 + S-mode kernel), BusyBox shell |
 | Boot from SD | shell **~13 s** after the FPGA starts programming (~3.5 s after programming ends) |
 | Boot over UART | ~2.7 min (1.7 MB image at 115200 baud) |
-| Device usage (Linux SoC) | 62% logic, 31% FF, 15 of 46 BSRAM, 1 DSP |
+| Device usage (Linux SoC) | 70% logic (14 502 / 20 736), 23 of 46 BSRAM, 1 DSP |
 
 ## Features
 
@@ -59,12 +60,12 @@ into the current tops: an I2C master, an **FFT coprocessor** (radix-2, Q15, up t
 points) and an **I2S receiver**.
 
 **Linux SoC** (`src/rtl/soc/top_soc.sv`)
-- Write-back **I/D caches** over the in-package **8 MiB SDRAM** (burst refills, real `fence.i`).
+- Write-back **I/D caches** (16 KiB 2-way each, 2-cycle hits) over the in-package **8 MiB SDRAM** (burst refills, real `fence.i`).
 - **A extension** (LR/SC + AMOs), Zicntr counters, **U-mode**, **S-mode + Sv32 MMU** (ITLB/DTLB; on by default, a nommu M-mode build is one knob away).
 - Linux-compatible peripherals: 16550 UART, SiFive CLINT and PLIC, SPI, GPIO (see `docs/linux_soc.dts`).
 - Boot ROM loader: reads the image from the **microSD card** (SPI mode, raw sectors from 2048, CRC-checked), falls back to the UART.
 
-![Pipeline](docs/yarv32_pipeline.svg)
+![Core overview](docs/img/yarv_core_overview.png)
 
 ## Repository layout
 
@@ -157,7 +158,7 @@ nommu build: `make -C sim/soc linux VPARAMS="-GS_MODE_EN=0 -GSV32_EN=0"`
 
 ## Verification
 
-- **riscv-tests**: 63 of 67 pass on the MCU core; the 4 expected failures are design
+- **riscv-tests**: 73 of 77 pass on the MCU core; the 4 expected failures are design
   choices (Harvard `fence.i`, misaligned access traps, data reads of I-mem, no PMP).
   The SoC passes 81 + 2 expected failures, plus the virtual-memory (`v`) environment.
 - **Spike co-simulation**, retire by retire: quicksort, ecall, CoreMark, S-mode, Sv32, AMO stress.

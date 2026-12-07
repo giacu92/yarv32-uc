@@ -2,7 +2,7 @@
 
 Companion to `docs/linux_assessment.md` (plan, go/no-go criteria, T7
 review). This file holds the current state, how to reproduce it, the PnR
-run table, every decision D1..D74 (source comments cite them by number),
+run table, every decision D1..D82 (source comments cite them by number),
 the durable lessons and the open items. The chronological session log it
 replaced is in git history (`git log -- docs/linux_progress.md`).
 
@@ -18,8 +18,8 @@ build is the SoC default; the nommu one is a knob away (`PKG_SET` for PnR,
 |---|---|---|
 | Software | Linux 6.18.64 nommu, M-mode, BusyBox | OpenSBI 1.8.1 `fw_dynamic` → Linux 6.18.64 Sv32 in S → BusyBox in U |
 | Core knobs | `SOC_S_MODE_EN = SOC_SV32_EN = 0` (`PKG_SET`; sim `VPARAMS="-GS_MODE_EN=0 -GSV32_EN=0"`) | `SOC_S_MODE_EN = SOC_SV32_EN = 1` (**default**, D82), ITLB 4 / DTLB 4, `SV32_PRED_INCYCLE = 1`, `FE_HEAD_REG = 0` |
-| Bitstream | soc-r3 (board boot, UART), soc-r4 (SD loader, +0.311 ns) **soc-r34v** (D75 + D77 + 16 KiB caches + 2-cycle I+D cache hits D79 + registered fetch outputs D80): +2.269 ns worst setup, +0.307 ns hold, 50 MHz, BSRAM 23/46; SD boot 5/5 on the board, Linux CoreMark 59.95 it/s |
-| Board | Booted to a shell on soc-r3 over the UART loader (2026-11-27) | soc-r13v: 5/5 UART boots, 161-162 s program-to-prompt. **soc-r17v: 3/3 UART boots (164 s each) + SD boot** (`KKKKK`, shell 3.5 s after the UART was opened, ~13 s from the start of SRAM programming) |
+| Bitstream | soc-r3 (board boot, UART), soc-r4 (SD loader, +0.311 ns), **soc-r34v** (D75 + D77 + 16 KiB caches + 2-cycle I+D cache hits D79 + registered fetch outputs D80): +2.269 ns worst setup, +0.307 ns hold, 50 MHz, BSRAM 23/46; SD boot 5/5 on the board, Linux CoreMark 59.95 it/s; soc-r42v rebuilds it from the D82 default, same `.fs` |
+| Board | Booted to a shell on soc-r3 over the UART loader (2026-11-27) | soc-r13v: 5/5 UART boots, 161-162 s program-to-prompt. **soc-r17v: 3/3 UART boots (164 s each) + SD boot** (`KKKKK`, shell 3.5 s after the UART was opened, ~13 s from the start of SRAM programming). soc-r34v: 5/5 SD boots, prompt 3.9 s |
 | Sim | `make -C sim/soc linux`: `Run /bin/sh` 51 272 437 cyc, prompt 73 149 888; `linux-sd`: prompt 198.5 M cyc (3.97 s) | SD chain via `opensbi.py`: loader `K` 89.7 M, OpenSBI banner 126.8 M, kernel 145.3 M, `Enter 'help'` 212 390 519 cyc (4.25 s) |
 
 Every T7 row reads GO (`linux_assessment.md` §6.6) since soc-r19v / r20v
@@ -27,9 +27,10 @@ booted on the board; the owner made the MMU build the SoC default (D82:
 `SOC_S_MODE_EN` / `SOC_SV32_EN` = 1). The MCU and every module default keep
 `S_MODE_EN = SV32_EN = 0`.
 
-Resources (GowinSynthesis, soc-r13v, S + SV32): logic 12 898 / 20 736
-(62%), FF 4 883 / 15 915, BSRAM 15 / 46, DSP 1 MULT36X36. soc-r17v: BSRAM
-unchanged.
+Resources (GowinSynthesis, soc-r34v, S + SV32): logic 14 502 / 20 736
+(70%), BSRAM 23 / 46 (16 KiB 2-way caches since soc-r20v, D78), DSP 1.
+Earlier, soc-r13v: logic 12 898 (62%), FF 4 883 / 15 915, BSRAM 15 / 46,
+DSP 1 MULT36X36.
 
 Verification on the shipping tree: BSRAM `make regress` 22/22 in three
 configs (S off / S on / S + SV32; quicksort 48510 / 48510 / 49804); SoC
@@ -39,8 +40,9 @@ and S + SV32; SoC compliance S + SV32 81 + 2 xfail (`rv32ui-ma_data`,
 co-sims PASS: quicksort 33589, ecall 17, smode 94, sv32 6933, amo_stress
 62581, coremark 331282 retires; `sv32_ops` catches 13/13 RTL mutants.
 
-Performance: CoreMark on the SoC 611 504 cyc/iter (crc 0xfcaf, identical
-on the r13v and r17v cache pins). BSRAM build with S + SV32: CoreMark
+Performance: bare-metal CoreMark on the SoC 534 363 cyc/iter with 2-cycle
+I+D hits (D79; 611 504, crc 0xfcaf, on the r13v and r17v cache pins);
+Linux CoreMark 59.95 it/s on soc-r34v. BSRAM build with S + SV32: CoreMark
 (10 iterations) 418 234 cyc/iter, quicksort 49 804 cyc (48 510 without
 SV32; the +2.7% is one cycle per mispredict, D70). Uncached fetch is
 slower since the cache input register (SD loader +9%, UART loader +0.14%,
@@ -251,8 +253,8 @@ MCU-side checkpoints queued on 2026-11-22 (`m0-main-b96a49b`,
 | D77 | 12-07 | MMU I-stage (`is_v_q`) clears on the cache's flop-only split ready picked by the translated address bit, not on the address-muxed `ready`. Asserted equal when the send fires; swapped-ready mutant caught by `sv32_ops`. 0 cycles |
 | D78 | 12-07 | `CACHE_SIZE` / `CACHE_N_WAY` pass-through in `top_soc` / `sim_soc` (one size for I and D). Sweep, Linux MMU boot from SD to `/ # ` (8 KiB 263.1 M cyc; after the uncached loader: 161.5 M): 16 KiB 2-way −3.0 % (−4.9 %), 23/46 BSRAM; 32 KiB −4.8 % (−7.8 %), 39/46; 16 KiB 4-way −0.6 % — the 1-bit round-robin pointer only ever evicts ways 0/1. CoreMark unchanged. **Owner: 16 KiB 2-way, BSRAM cap 25-30 of 46** |
 | D79 | 12-07 | Cache hit latency 3 → 2 cycles behind `cache_cntrl` `HIT_LAT2` (per port; a line predictor vouches for the hit, rvalid from flops, rdata off the data BSRAMs through a flop-selected mux). Plumbed as `rv32_pkg::CACHE_HIT_LAT2`. Sim: regress 29/0/1 both phases, compliance 81/2/0 and -v 60/1/0 at 2 and 3; Spike cosim of amo_stress / CoreMark / quicksort matches; a D fast-data mutant fails 21 regress tests. Bare-metal CoreMark cycles/iter: 625 529 / I 581 428 (−7.1 %) / D 578 335 (−7.5 %) / both 534 363 (−14.6 %). Board Linux CoreMark (2000 iter, t8 chain): 53.16 / 56.02 / 56.67 / 59.92 it/s. **Shipping 1 (I only)**: the only one over +0.7 ns; the head_q cone, not the cache, limits 2 and 3 |
-| D80 | 12-07 | `FE_OUT_REG` (fetch_stage, package default 0): the buffer head and head+1 entries decode reads are two registers, next state a 3:1 on the pop count over four candidates selected by count flags (flops); `vld`/candidate-select copies of `count`, push-time PHT index on `req_pc_q`. Asserted equal to the array read on every valid entry (mutant caught). 0 cycles everywhere (SoC CoreMark 534 363 cyc/iter at HIT_LAT2=3 both ways). With HIT_LAT2=3: soc-r34v +2.269 ns (`c79082d`); 7671c4d's flag rewrite measured +0.295 (r38v) and was reverted. Placement spread of this netlist family is ~2 ns (r30v-r38v) | **Shipping: SoC default `SOC_FE_OUT_REG=1` + `CACHE_HIT_LAT2=3`** (MCU keeps `FE_OUT_REG=0`, never PnR'd with it) |
-| D82 | 12-07 | MMU build is the SoC default: `rv32_pkg::SOC_S_MODE_EN` / `SOC_SV32_EN` = 1 read by `top_soc` and `sim_soc` (the `SOC_FE_OUT_REG` precedent); MCU top, `sim_top` and module defaults keep `S_MODE_EN = SV32_EN = 0`. `sim/soc` compliance follows the build's effective S/SV32 instead of grepping VPARAMS. SoC elaboration equals soc-r34v's (`c79082d` + `PKG_SET` S/SV32); PnR soc-r42v (`d195d6e`, no `PKG_SET`): +2.269 ns setup, +0.307 hold, `.timing_paths` byte-identical and `.fs` bit-identical to r34v apart from the `Created Time` header | nommu SoC: `VPARAMS="-GS_MODE_EN=0 -GSV32_EN=0"` / `PKG_SET="SOC_S_MODE_EN=0 SOC_SV32_EN=0"` |
+| D80 | 12-07 | `FE_OUT_REG` (fetch_stage, package default 0): the buffer head and head+1 entries decode reads are two registers, next state a 3:1 on the pop count over four candidates selected by count flags (flops); `vld`/candidate-select copies of `count`, push-time PHT index on `req_pc_q`. Asserted equal to the array read on every valid entry (mutant caught). 0 cycles everywhere (SoC CoreMark 534 363 cyc/iter at HIT_LAT2=3 both ways). With HIT_LAT2=3: soc-r34v +2.269 ns (`c79082d`); 7671c4d's flag rewrite measured +0.295 (r38v) and was reverted. Placement spread of this netlist family is ~2 ns (r30v-r38v). **Shipping: SoC default `SOC_FE_OUT_REG=1` + `CACHE_HIT_LAT2=3`** (MCU keeps `FE_OUT_REG=0`, never PnR'd with it) |
+| D82 | 12-07 | MMU build is the SoC default: `rv32_pkg::SOC_S_MODE_EN` / `SOC_SV32_EN` = 1 read by `top_soc` and `sim_soc` (the `SOC_FE_OUT_REG` precedent); MCU top, `sim_top` and module defaults keep `S_MODE_EN = SV32_EN = 0`. `sim/soc` compliance follows the build's effective S/SV32 instead of grepping VPARAMS. SoC elaboration equals soc-r34v's (`c79082d` + `PKG_SET` S/SV32); PnR soc-r42v (`d195d6e`, no `PKG_SET`): +2.269 ns setup, +0.307 hold, `.timing_paths` byte-identical and `.fs` bit-identical to r34v apart from the `Created Time` header. nommu SoC: `VPARAMS="-GS_MODE_EN=0 -GSV32_EN=0"` / `PKG_SET="SOC_S_MODE_EN=0 SOC_SV32_EN=0"` |
 
 ---
 
@@ -303,7 +305,7 @@ MCU-side checkpoints queued on 2026-11-22 (`m0-main-b96a49b`,
 1. ~~Timing margin to ≥ +0.7 ns~~: soc-r19v +1.495 ns, soc-r20v +1.011,
    soc-r23v +0.823, soc-r34v +2.269, all booted on the board. D80 splits the
    head_q cone; D76 (parked) did not (soc-r24v).
-2. **Make the MMU build the Linux SoC default** once §6.6 reads GO.
+2. ~~Make the MMU build the Linux SoC default~~: done, D82.
 3. T6 userspace program using `rdtime` and `fork` (never run); the plan's
    `make linux-mmu` target was never added (`opensbi.py` does the job).
 4. Optional T7 items, each its own PnR A/B: VIPT lookup in the cache (live

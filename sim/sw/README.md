@@ -25,9 +25,10 @@ Each leaf Makefile sets a few variables and includes `common/sw_build.mk`
 `EXTRA_LDFLAGS`, `EXTRA_LDLIBS`; see its header). A flag change forces a
 rebuild via the `build/.config` stamp.
 
-**Toolchain.** Default `RISCV_PREFIX` is the buildroot glibc
-`riscv32-buildroot-linux-gnu` at `~/_toolchains/riscv32-zilx/out`; override it
-for any other rv32 toolchain. `sw_build.mk` adds `-fno-pie -no-pie -Wl,-N`
+**Toolchain.** Default `RISCV_PREFIX` is
+`~/_toolchains/riscv32-zilx/out/bin/riscv32-unknown-elf` (the author's
+machine); override it for any other rv32 toolchain, e.g. the buildroot glibc
+`riscv32-buildroot-linux-gnu`. `sw_build.mk` adds `-fno-pie -no-pie -Wl,-N`
 because a glibc toolchain defaults to PIE and emits a `PT_PHDR` segment, both
 wrong for a flat Harvard image that needs medlow absolute addressing. Linker
 relaxation is on (calls become predictable `jal`). `gp` relaxation is inert:

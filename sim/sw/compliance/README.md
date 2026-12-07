@@ -18,9 +18,10 @@ cd sim && make compliance                                 # run on sim_top
 cd sim && make compliance VPARAMS="-GS_MODE_EN=1"         # also run rv32si
 ```
 
-On the SoC: `make -C sim/soc compliance`, and `make -C sim/sw/compliance v`
-+ `make -C sim/soc compliance-v VPARAMS="-GS_MODE_EN=1 -GSV32_EN=1"` for the
-rv32u* suites in upstream's `v` (Sv32, U-mode) environment.
+On the SoC (S + Sv32 by default, so rv32si runs there): `make -C sim/soc
+compliance`, and `make -C sim/sw/compliance v` + `make -C sim/soc
+compliance-v` for the rv32u* suites in upstream's `v` (Sv32, U-mode)
+environment. The SoC keeps its own XFAIL list (`sim/soc/compliance.py`).
 
 One test by hand:
 

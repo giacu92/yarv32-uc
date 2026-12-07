@@ -233,7 +233,25 @@ module fetch_stage #(
     // syn_preserve so synthesis does not merge them back. Equivalence with
     // the 0 form is asserted every cycle under VERILATOR.
     // Default comes from rv32_pkg so a standalone instance cannot diverge.
-    parameter int FE_HEAD_REG = rv32_pkg::FE_HEAD_REG
+    parameter int FE_HEAD_REG = rv32_pkg::FE_HEAD_REG,
+    // Registered buffer outputs (timing knob, behaviour-identical, D80).
+    //   0 = every fe_* / fe_next_* output is an 8:1 read of the buffer
+    //       arrays addressed by head_q / head_q + 1 (FE_HEAD_REG shapes it).
+    //   1 = the head and head+1 entries are mirrored in two output
+    //       registers, so every fe_* output decode reads is a flop. Their
+    //       next state is a 3:1 on the pop count over four candidates
+    //       (head..head+3 as they stand after this cycle's pushes), and the
+    //       candidates are selected by count_q alone; only head+2 / head+3
+    //       still read the arrays, and those reads end at the registers.
+    // Why: every worst setup path of soc-r20v..r24v (HIT_LAT2 A/B) starts at
+    // head_q (fanout 150-300) and spends 6 ns (head_q 2.3 -> head_next ->
+    // buf_*_q RAMOUT read mux 8.4) before the decoder sees a bit; the
+    // decoder then ends at de_q.exception_tval or, through the predictor,
+    // at the I-cache request. The registers remove that 6 ns from both.
+    // Equality with the array read is asserted under VERILATOR whenever
+    // the entry is valid (count_q >= 1 / >= 2); an invalid entry's value is
+    // never consumed by decode.
+    parameter int FE_OUT_REG = rv32_pkg::FE_OUT_REG
 ) (
     input wire clk_i,
     input wire rstn_i,
@@ -821,23 +839,183 @@ module fetch_stage #(
         assign hn_m = head_next;
     end
 
-    assign fe_instr_o        = buf_instr_q[hd_w];
-    assign fe_pc_o           = buf_pc_q[hd_p];
+    // One buffer entry, as the output registers hold it.
+    typedef struct packed {
+        logic [XLEN-1:0]     instr;
+        logic [XLEN-1:0]     pc;
+        logic                fault;
+        logic                pf;
+        logic                pred_lo;
+        logic                pred_hi;
+        logic [BP_GHR_W-1:0] ghr;
+    } fe_ent_t;
+
+    fe_ent_t ent_hd, ent_hn;  // what decode sees at head / head+1
+
+    if (FE_OUT_REG != 0) begin : g_out_reg
+        // The two entries this cycle may write (see the write block above).
+        fe_ent_t push0_ent, push1_ent;
+        assign push0_ent = '{
+                instr: push0_word,
+                pc: push0_pc,
+                fault: push0_fault,
+                pf: do_rsp && imem_fault_i && imem_fault_pf_i,
+                pred_lo: bp_push_i.pred0_lo,
+                pred_hi: bp_push_i.pred0_hi,
+                ghr: bp_push_i.ghr
+            };
+        assign push1_ent = '{
+                instr: push1_word,
+                pc: push1_pc,
+                fault: push1_fault,
+                pf: 1'b0,
+                pred_lo: bp_push_i.pred1_lo,
+                pred_hi: bp_push_i.pred1_hi,
+                ghr: bp_push_i.ghr
+            };
+
+        // head+2 / head+3 straight from the arrays. These reads end at the
+        // output registers, not at decode.
+        wire [2:0] h2 = head_q + 3'd2;
+        wire [2:0] h3 = head_q + 3'd3;
+        fe_ent_t arr2, arr3;
+        assign arr2 = '{
+                instr: buf_instr_q[h2],
+                pc: buf_pc_q[h2],
+                fault: buf_fault_q[h2],
+                pf: buf_pf_q[h2],
+                pred_lo: buf_pred_lo_q[h2],
+                pred_hi: buf_pred_hi_q[h2],
+                ghr: buf_ghr_q[h2]
+            };
+        assign arr3 = '{
+                instr: buf_instr_q[h3],
+                pc: buf_pc_q[h3],
+                fault: buf_fault_q[h3],
+                pf: buf_pf_q[h3],
+                pred_lo: buf_pred_lo_q[h3],
+                pred_hi: buf_pred_hi_q[h3],
+                ghr: buf_ghr_q[h3]
+            };
+
+        // Entry head_q + k as it stands after this cycle's writes. The
+        // buffer holds count_q entries from head_q, and the pushes land at
+        // tail_q = head_q + count_q (push0) and tail_q + 1 (push1), so the
+        // select is count_q alone -- a flop. Whether the push actually
+        // happens does not matter: if it does not, slot k is not valid next
+        // cycle and its value is never consumed.
+        //   k < count_q       : already in the buffer (out regs for k = 0, 1)
+        //   k == count_q      : push0
+        //   k == count_q + 1  : push1
+        //   otherwise         : not valid next cycle (push1 is a don't-care)
+        // count_q == 8 (full) takes the first arm for every k.
+        fe_ent_t out0_q, out1_q, c0, c1, c2, c3, out0_d, out1_d;
+        assign c0 = (count_q != 4'd0) ? out0_q : push0_ent;
+        assign c1 = (count_q >= 4'd2) ? out1_q : (count_q == 4'd1) ? push0_ent : push1_ent;
+        assign c2 = (count_q >= 4'd3) ? arr2 : (count_q == 4'd2) ? push0_ent : push1_ent;
+        assign c3 = (count_q >= 4'd4) ? arr3 : (count_q == 4'd3) ? push0_ent : push1_ent;
+
+        // head_d = head_q + buf_pop_cnt on a non-redirect cycle. A redirect
+        // zeroes count, and with count_q == 0 the next cycle's c0 / c1 are
+        // the pushes at the new tail, so the registers need no redirect term
+        // (it is the latest signal in fetch). The pop count is the only
+        // late select here: one 3:1 at the register input.
+        assign out0_d = (buf_pop_cnt == 2'd0) ? c0 : (buf_pop_cnt == 2'd1) ? c1 : c2;
+        assign out1_d = (buf_pop_cnt == 2'd0) ? c1 : (buf_pop_cnt == 2'd1) ? c2 : c3;
+
+        always_ff @(posedge clk_i) begin
+            out0_q <= out0_d;
+            out1_q <= out1_d;
+        end
+
+        assign ent_hd = out0_q;
+        assign ent_hn = out1_q;
+
+`ifdef VERILATOR
+        // Equivalence with the array read (the FE_OUT_REG = 0 outputs) on
+        // every valid entry.
+        fe_ent_t ref_hd, ref_hn;
+        assign ref_hd = '{
+                instr: buf_instr_q[head_q],
+                pc: buf_pc_q[head_q],
+                fault: buf_fault_q[head_q],
+                pf: buf_pf_q[head_q],
+                pred_lo: buf_pred_lo_q[head_q],
+                pred_hi: buf_pred_hi_q[head_q],
+                ghr: buf_ghr_q[head_q]
+            };
+        assign ref_hn = '{
+                instr: buf_instr_q[head_next],
+                pc: buf_pc_q[head_next],
+                fault: buf_fault_q[head_next],
+                pf: buf_pf_q[head_next],
+                pred_lo: buf_pred_lo_q[head_next],
+                pred_hi: buf_pred_hi_q[head_next],
+                ghr: buf_ghr_q[head_next]
+            };
+        always_ff @(posedge clk_i) begin
+            if (rstn_i) begin
+                assert ((count_q == 4'd0) || (out0_q == ref_hd))
+                else
+                    $fatal(
+                        1,
+                        "fetch: FE_OUT_REG head %h differs from buffer[%0d] %h (count=%0d)",
+                        out0_q,
+                        head_q,
+                        ref_hd,
+                        count_q
+                    );
+                assert ((count_q < 4'd2) || (out1_q == ref_hn))
+                else
+                    $fatal(
+                        1,
+                        "fetch: FE_OUT_REG head+1 %h differs from buffer[%0d] %h (count=%0d)",
+                        out1_q,
+                        head_next,
+                        ref_hn,
+                        count_q
+                    );
+            end
+        end
+`endif
+    end else begin : g_out_comb
+        assign ent_hd = '{
+                instr: buf_instr_q[hd_w],
+                pc: buf_pc_q[hd_p],
+                fault: buf_fault_q[hd_m],
+                pf: buf_pf_q[hd_m],
+                pred_lo: buf_pred_lo_q[hd_m],
+                pred_hi: buf_pred_hi_q[hd_m],
+                ghr: buf_ghr_q[hd_m]
+            };
+        assign ent_hn = '{
+                instr: buf_instr_q[hn_w],
+                pc: buf_pc_q[hn_p],
+                fault: buf_fault_q[hn_m],
+                pf: buf_pf_q[hn_m],
+                pred_lo: buf_pred_lo_q[hn_m],
+                pred_hi: buf_pred_hi_q[hn_m],
+                ghr: buf_ghr_q[hn_m]
+            };
+    end
+
+    assign fe_instr_o        = ent_hd.instr;
+    assign fe_pc_o           = ent_hd.pc;
     assign fe_valid_o        = (count_q != 4'd0);
-    assign fe_fault_o        = buf_fault_q[hd_m];
-    assign fe_fault_pf_o     = buf_pf_q[hd_m];
+    assign fe_fault_o        = ent_hd.fault;
+    assign fe_fault_pf_o     = ent_hd.pf;
     assign inflight_o        = inflight_q;
-    assign fe_pred_lo_o      = buf_pred_lo_q[hd_m];
-    assign fe_pred_hi_o      = buf_pred_hi_q[hd_m];
-    assign fe_ghr_o          = buf_ghr_q[hd_m];
+    assign fe_pred_lo_o      = ent_hd.pred_lo;
+    assign fe_pred_hi_o      = ent_hd.pred_hi;
+    assign fe_ghr_o          = ent_hd.ghr;
 
     // Buffer head+1 read port (same-cycle target-span stitch).
-    assign fe_next_instr_o   = buf_instr_q[hn_w];
-    assign fe_next_pc_o      = buf_pc_q[hn_p];
-    assign fe_next_fault_o   = buf_fault_q[hn_m];
+    assign fe_next_instr_o   = ent_hn.instr;
+    assign fe_next_pc_o      = ent_hn.pc;
+    assign fe_next_fault_o   = ent_hn.fault;
     assign fe_next_valid_o   = (count_q >= 4'd2);
-    assign fe_next_pred_hi_o = buf_pred_hi_q[hn_m];
-    assign fe_next_ghr_o     = buf_ghr_q[hn_m];
+    assign fe_next_pred_hi_o = ent_hn.pred_hi;
+    assign fe_next_ghr_o     = ent_hn.ghr;
 
 `ifdef VERILATOR
     // The split assumes the I-mem aligns the read address down to 8 bytes

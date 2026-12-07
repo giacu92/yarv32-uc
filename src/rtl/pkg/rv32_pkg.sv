@@ -115,6 +115,13 @@ package rv32_pkg;
     // run, and soc-r4 isolates the SD boot change.
     localparam int unsigned FE_HEAD_REG = 0;
 
+    // Fetch buffer outputs registered (fetch_stage.sv FE_OUT_REG, D80,
+    // 2026-12-07): the head and head+1 entries decode reads are flops
+    // instead of an 8:1 read addressed by head_q. Behaviour-identical
+    // (asserted in sim). Aimed at the head_q -> decoder cone that starts
+    // every worst path of soc-r20v..r24v.
+    localparam int unsigned FE_OUT_REG = 0;
+
     // With SV32_EN: does decode's predicted redirect still launch the fetch
     // in its own cycle (fetch_stage PRED_REDIR_INCYCLE)? Ignored without the
     // MMU, which always keeps the in-cycle launch. 2026-12-05 A/B, S + SV32:

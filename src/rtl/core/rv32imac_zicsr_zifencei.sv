@@ -86,7 +86,9 @@ module rv32imac_zicsr_zifencei #(
     // the ports are wires and the core is cycle-identical to the S core.
     parameter int SV32_EN = 0,
     parameter int ITLB_N = 4,
-    parameter int DTLB_N = 4
+    parameter int DTLB_N = 4,
+    // Fetch buffer outputs registered (fetch_stage.sv FE_OUT_REG, D80).
+    parameter int FE_OUT_REG = rv32_pkg::FE_OUT_REG
 ) (
     input wire clk_i,
     input wire rstn_i,
@@ -297,7 +299,8 @@ module rv32imac_zicsr_zifencei #(
         // S-mode puts M/S delegation between the PLIC and the trap target;
         // keep that cone off the I-side address (soc-r6s, -3.23 ns).
         .TRAP_REDIR_INCYCLE((S_MODE_EN != 0) ? 0 : 1),
-        .PRED_REDIR_INCYCLE((SV32_EN != 0) ? rv32_pkg::SV32_PRED_INCYCLE : 1)
+        .PRED_REDIR_INCYCLE((SV32_EN != 0) ? rv32_pkg::SV32_PRED_INCYCLE : 1),
+        .FE_OUT_REG        (FE_OUT_REG)
     ) fetch_stage_i (
         .clk_i            (clk_i),
         .rstn_i           (rstn_i),

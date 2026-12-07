@@ -2,7 +2,7 @@
 
 Companion to `docs/linux_assessment.md` (plan, go/no-go criteria, T7
 review). This file holds the current state, how to reproduce it, the PnR
-run table, every decision D1..D82 (source comments cite them by number),
+run table, every decision D1..D83 (source comments cite them by number),
 the durable lessons and the open items. The chronological session log it
 replaced is in git history (`git log -- docs/linux_progress.md`).
 
@@ -42,7 +42,7 @@ co-sims PASS: quicksort 33589, ecall 17, smode 94, sv32 6933, amo_stress
 
 Performance: bare-metal CoreMark on the SoC 534 363 cyc/iter with 2-cycle
 I+D hits (D79; 611 504, crc 0xfcaf, on the r13v and r17v cache pins);
-Linux CoreMark 59.95 it/s on soc-r34v. BSRAM build with S + SV32: CoreMark
+Linux CoreMark 63.94 it/s on soc-r34v with the HZ=100 kernel (D83; 59.95 at HZ=250). BSRAM build with S + SV32: CoreMark
 (10 iterations) 418 234 cyc/iter, quicksort 49 804 cyc (48 510 without
 SV32; the +2.7% is one cycle per mispredict, D70). Uncached fetch is
 slower since the cache input register (SD loader +9%, UART loader +0.14%,
@@ -255,6 +255,7 @@ MCU-side checkpoints queued on 2026-11-22 (`m0-main-b96a49b`,
 | D79 | 12-07 | Cache hit latency 3 → 2 cycles behind `cache_cntrl` `HIT_LAT2` (per port; a line predictor vouches for the hit, rvalid from flops, rdata off the data BSRAMs through a flop-selected mux). Plumbed as `rv32_pkg::CACHE_HIT_LAT2`. Sim: regress 29/0/1 both phases, compliance 81/2/0 and -v 60/1/0 at 2 and 3; Spike cosim of amo_stress / CoreMark / quicksort matches; a D fast-data mutant fails 21 regress tests. Bare-metal CoreMark cycles/iter: 625 529 / I 581 428 (−7.1 %) / D 578 335 (−7.5 %) / both 534 363 (−14.6 %). Board Linux CoreMark (2000 iter, t8 chain): 53.16 / 56.02 / 56.67 / 59.92 it/s. **Shipping 1 (I only)**: the only one over +0.7 ns; the head_q cone, not the cache, limits 2 and 3 |
 | D80 | 12-07 | `FE_OUT_REG` (fetch_stage, package default 0): the buffer head and head+1 entries decode reads are two registers, next state a 3:1 on the pop count over four candidates selected by count flags (flops); `vld`/candidate-select copies of `count`, push-time PHT index on `req_pc_q`. Asserted equal to the array read on every valid entry (mutant caught). 0 cycles everywhere (SoC CoreMark 534 363 cyc/iter at HIT_LAT2=3 both ways). With HIT_LAT2=3: soc-r34v +2.269 ns (`c79082d`); 7671c4d's flag rewrite measured +0.295 (r38v) and was reverted. Placement spread of this netlist family is ~2 ns (r30v-r38v). **Shipping: SoC default `SOC_FE_OUT_REG=1` + `CACHE_HIT_LAT2=3`** (MCU keeps `FE_OUT_REG=0`, never PnR'd with it) |
 | D82 | 12-07 | MMU build is the SoC default: `rv32_pkg::SOC_S_MODE_EN` / `SOC_SV32_EN` = 1 read by `top_soc` and `sim_soc` (the `SOC_FE_OUT_REG` precedent); MCU top, `sim_top` and module defaults keep `S_MODE_EN = SV32_EN = 0`. `sim/soc` compliance follows the build's effective S/SV32 instead of grepping VPARAMS. SoC elaboration equals soc-r34v's (`c79082d` + `PKG_SET` S/SV32); PnR soc-r42v (`d195d6e`, no `PKG_SET`): +2.269 ns setup, +0.307 hold, `.timing_paths` byte-identical and `.fs` bit-identical to r34v apart from the `Created Time` header. nommu SoC: `VPARAMS="-GS_MODE_EN=0 -GSV32_EN=0"` / `PKG_SET="SOC_S_MODE_EN=0 SOC_SV32_EN=0"` |
+| D83 | 12-07 | Kernel tick 250 → 100 Hz (`linux/br-config/linux-yarv-mmu.frag`). Measured in sim (cycle-stamped retire trace, CoreMark window): a tick costs ~20k cycles (4.3k instructions, ~4.6 CPI on cold caches; ~85 % generic kernel tick — timekeeping, sched load tracking, hrtimer — and ~15 % OpenSBI `set_timer`), i.e. 9.9 % of the CPU at 250 Hz, 4.2 % at 100 Hz. Board (soc-r34v, chain t9-hz100, 5/5 boots, prompt 3.8 s): CoreMark 63.85-63.99 it/s vs 59.93 (+6.7 %, 1.28 CM/MHz). `NO_HZ_IDLE` measured slightly worse under load (+2.7k cycles/tick) and not taken. Sstc would remove only the OpenSBI share (~1.5 % at 250 Hz, ~0.7 % at 100 Hz): not pursued. The tick is not the main Linux-vs-bare-metal gap: user-mode CoreMark costs ~755k cyc/iter under Linux vs 534k bare metal (compiler / TLB, unmeasured). | Shipping |
 
 ---
 

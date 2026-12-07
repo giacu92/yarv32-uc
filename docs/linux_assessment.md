@@ -3,7 +3,7 @@
 First written 2026-11-21 against `main` `b96a49b` as a read-only
 assessment; condensed 2026-12-07 now that the plan has been executed.
 Estimates that measurements have replaced are gone; the measurement is
-quoted instead. Running state, decisions D1..D82 and lessons:
+quoted instead. Running state, decisions D1..D83 and lessons:
 `docs/linux_progress.md`. Section numbers §4.1, §6.3, §6.5 and §6.6 are
 cited from code and other docs and are kept.
 

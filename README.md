@@ -27,7 +27,7 @@ Linux (none) 6.18.64 #1 Fri Dec  4 20:58:26 CET 2026 riscv32
 | CoreMark (MCU) | **2.40 CoreMark/MHz** (416 331 cycles/iteration, 2000 iterations on the board, `crcfinal 0x4983`) |
 | Dhrystone (MCU) | **1.04–1.05 DMIPS/MHz** (537–543 cycles/iteration, depending on GCC version) |
 | Core Fmax (MCU) | **53.26 MHz** after place & route against the 50 MHz constraint (+1.224 ns worst setup) |
-| Linux SoC timing | +2.269 ns worst setup at 50 MHz (S + Sv32 build); CoreMark under Linux 59.95 it/s |
+| Linux SoC timing | +2.269 ns worst setup at 50 MHz (S + Sv32 build); CoreMark under Linux 63.94 it/s (HZ=100) |
 | Linux | 6.18 **nommu** (M + U mode) and **Sv32** (OpenSBI 1.8 + S-mode kernel), BusyBox shell |
 | Boot from SD | shell **~13 s** after the FPGA starts programming (~3.5 s after programming ends) |
 | Boot over UART | ~2.7 min (1.7 MB image at 115200 baud) |

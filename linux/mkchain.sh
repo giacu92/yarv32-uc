@@ -9,7 +9,8 @@
 #   4. ychain.py image at 0x80000000 / initrd 0x80400000 / DTB 0x806F0000 /
 #      OpenSBI 0x80700000
 # Usage: mkchain.sh <out.yl> [Image]   (default Image: $ROOT/mmu/images/Image)
-# t8.yl (md5 1096f1ff...) is this script's output with the default Image.
+# With the HZ=100 Image (D83) the output is t9-hz100.yl (md5 f0df59e1...);
+# with the old 250 Hz Image it is t8.yl (md5 1096f1ff...).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=${ROOT:-$HOME/yarv-linux}

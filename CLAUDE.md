@@ -14,7 +14,7 @@ RV32IMAC + Zicsr + Zifencei RISC-V core (+ A, U-mode; optional S-mode and Sv32 M
 
 **Current limiter (MCU run 8 and SoC soc-r17v alike): fetch buffer head → decoder cone.** Every worst setup path starts at a fetch `head_q` bit (fanout 150-300) and goes through the decoder into decode flops, fetch `req_pc_q`/`pc_q`, or the I-mem/I-cache request. The ALU, DSP and regfile are not in the top-25. Routing is 54-63 % of each path, so fanout/placement is the lever. `FE_HEAD_REG=1` (registered head+1) was measured on the SoC: no gain.
 
-**SoC state (2026-12-07, soc-r34v, S + SV32, caches 16 KiB 2-way, 2-cycle I+D cache hits `CACHE_HIT_LAT2=3`, registered fetch outputs `SOC_FE_OUT_REG=1`):** worst setup +2.269 ns, hold +0.307, BSRAM 23/46 (owner cap 25-30), logic 14 502/20 736; Linux boots on the board from SD 5/5 (`uname`: 6.18.64 riscv32). Linux CoreMark (2000 iter, `/bin/coremark` in the t8 chain) 59.95 it/s; bare-metal sim 534k cyc/iter. The bitstream is in the board's external flash.
+**SoC state (2026-12-07, soc-r34v, S + SV32, caches 16 KiB 2-way, 2-cycle I+D cache hits `CACHE_HIT_LAT2=3`, registered fetch outputs `SOC_FE_OUT_REG=1`):** worst setup +2.269 ns, hold +0.307, BSRAM 23/46 (owner cap 25-30), logic 14 502/20 736; Linux boots on the board from SD 5/5 (`uname`: 6.18.64 riscv32). Linux CoreMark (2000 iter, `/bin/coremark`, HZ=100 kernel, chain t9-hz100 built by `linux/mkchain.sh`) 63.94 it/s (59.95 at HZ=250, D83); bare-metal sim 534k cyc/iter. The bitstream is in the board's external flash.
 
 ## Structural knobs — `src/rtl/pkg/rv32_pkg.sv`
 

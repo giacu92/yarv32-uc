@@ -50,3 +50,7 @@ CONFIG_SLUB_TINY=y
 # RISCV_APLIC/RISCV_IMSIC off (selected by arch/riscv/Kconfig).
 CONFIG_SHMEM=y
 CONFIG_TMPFS=y
+# ---- tick (D83, 2026-12-07): HZ=100, periodic tick. 250 Hz spent ~10 % of
+# the CPU in the tick (~20k cycles each); board CoreMark 59.93 -> 63.94 it/s.
+# CONFIG_HZ_250 is not set
+CONFIG_HZ_100=y

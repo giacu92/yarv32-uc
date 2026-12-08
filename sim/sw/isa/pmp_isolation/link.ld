@@ -26,6 +26,7 @@ SECTIONS
         KEEP(*(.text.edge))
         . = 0x0C08;
         KEEP(*(.text.deny))
+        KEEP(*(.text.board))   /* -DBOARD_UART reporter, M only */
     } > IMEM
     ASSERT(__main_end <= 0x0BF8, "pmp_isolation: main code overlaps .text.edge")
     .rodata : { *(.rodata*) *(.srodata*) } > DMEM

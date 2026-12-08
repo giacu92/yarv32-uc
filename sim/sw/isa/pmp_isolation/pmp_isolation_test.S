@@ -386,6 +386,9 @@ _start:
     li      t1, 0x600D
     sw      t1, 0(t0)
 park:
+#ifdef BOARD_UART
+    j       board_report
+#endif
     j       park
 
 bad:
@@ -394,6 +397,9 @@ bad:
     sw      t1, 0(t0)
     sw      s11, 4(t0)
 badpark:
+#ifdef BOARD_UART
+    j       board_report
+#endif
     j       badpark
 
     /* ---- U-mode fragments (all below 0x0C00) ---- */
@@ -477,6 +483,9 @@ unexpected:
     sw      s11, 4(t0)
     sw      t1, 12(t0)
 th_park:
+#ifdef BOARD_UART
+    j       board_report
+#endif
     j       th_park
 
     /* ---- 0x0BF8: a 32-bit instruction straddling 0x0C00 ---- */
@@ -496,3 +505,79 @@ edge_insn:
 m_deny_fn:
     li      a0, 0x1234
     ret
+
+#ifdef BOARD_UART
+/* ---- Board build (-DBOARD_UART): report the D-mem result over the 16550
+ * UART at 115200 Bd (50 MHz, DL = 27), forever, ~once a second:
+ *   "PMP GOOD\r\n"  or  "PMP BAD cccccccc mmmmmmmm\r\n" (failing check
+ * @0x2004, mcause @0x200C). Runs in M; the locked entries of phase B do not
+ * cover the UART or 0x2000. Text is emitted from immediates: .rodata would
+ * land at 0x2000, under the result marker. Not part of the sim / cosim builds. */
+    .macro  PUTCH c
+    li      a2, \c
+    jal     ra, br_putc
+    .endm
+    .macro  PUTS4 a, b, c, d
+    PUTCH   \a
+    PUTCH   \b
+    PUTCH   \c
+    PUTCH   \d
+    .endm
+
+    .section .text.board, "ax"
+board_report:
+    li      a0, 0x10000000
+    li      t0, 0x80
+    sw      t0, 12(a0)              /* LCR: DLAB */
+    li      t0, 27
+    sw      t0, 0(a0)               /* DLL */
+    sw      zero, 4(a0)             /* DLM */
+    li      t0, 0x03
+    sw      t0, 12(a0)              /* LCR: 8N1 */
+    li      t0, 0x07
+    sw      t0, 8(a0)               /* FCR: enable + clear FIFOs */
+br_loop:
+    li      t0, 0x2000
+    lw      s0, 0(t0)
+    PUTS4   'P', 'M', 'P', ' '
+    li      t1, 0x600D
+    bne     s0, t1, 2f
+    PUTS4   'G', 'O', 'O', 'D'
+    j       3f
+2:  PUTS4   'B', 'A', 'D', ' '
+    li      t0, 0x2000
+    lw      a3, 4(t0)
+    jal     ra, br_hex
+    PUTCH   ' '
+    li      t0, 0x2000
+    lw      a3, 12(t0)
+    jal     ra, br_hex
+3:  PUTCH   13
+    PUTCH   10
+    li      t0, 10000000            /* ~1 s at 50 MHz */
+4:  addi    t0, t0, -1
+    bnez    t0, 4b
+    j       br_loop
+
+br_putc:                            /* a2 = char; clobbers t2 */
+    lw      t2, 20(a0)              /* LSR */
+    andi    t2, t2, 0x20            /* THRE */
+    beqz    t2, br_putc
+    sw      a2, 0(a0)
+    ret
+br_hex:                             /* a3 = word, 8 hex digits; uses t4-t6 */
+    mv      t6, ra
+    mv      t5, a3
+    li      t4, 8
+7:  srli    a2, t5, 28
+    slli    t5, t5, 4
+    addi    a2, a2, 48
+    li      t2, 58
+    blt     a2, t2, 8f
+    addi    a2, a2, 39
+8:  jal     ra, br_putc
+    addi    t4, t4, -1
+    bnez    t4, 7b
+    mv      ra, t6
+    ret
+#endif

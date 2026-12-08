@@ -35,7 +35,7 @@ spec allows the EEI to trap them; keep as is.
 
 ## 1. PMP
 
-**Status: done.** In main since e70f984. MCU PnR mcu-r11-pmp: worst setup +0.928 ns, hold +0.210 at 50 MHz (main without PMP, mcu-r9-main: +0.770); logic 9 291 -> 10 603 LUT4+ALU (+1 312, +6 % of the device), registers 3 591 -> 3 744; PMP absent from the top-25 paths (fetch `head_q` cone again); zero cycle cost.
+**Status: done.** In main since e70f984. MCU PnR mcu-r11-pmp: worst setup +0.928 ns, hold +0.210 at 50 MHz (main without PMP, mcu-r9-main: +0.770); logic 9 291 -> 10 603 LUT4+ALU (+1 312, +6 % of the device), registers 3 591 -> 3 744; PMP absent from the top-25 paths (fetch `head_q` cone again); zero cycle cost. Board: `pmp_isolation -DBOARD_UART` prints `PMP GOOD`; CoreMark 2000 iter 413 773 cyc/iter = 2.41 CM/MHz (crc 0x4983).
 - [x] `PMP_N` (package, MCU 4) / `SOC_PMP_N` (0: the SoC netlist is unchanged)
   / `PMP_G` = 1 (8-byte granule, chosen so one I-side check covers an aligned
   64-bit fetch block; `PMP_G` = 0 is rejected at elaboration). NA4 is not

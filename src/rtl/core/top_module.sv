@@ -277,7 +277,9 @@ module top_module (
         .EXEC_REDIR_INCYCLE(rv32_pkg::EXEC_REDIR_INCYCLE),
         .LSU_LIVE_LOAD     (rv32_pkg::LSU_LIVE_LOAD),
         .S_MODE_EN         (rv32_pkg::S_MODE_EN),
-        .FE_OUT_REG        (rv32_pkg::FE_OUT_REG)
+        .FE_OUT_REG        (rv32_pkg::FE_OUT_REG),
+        .PMP_N             (rv32_pkg::PMP_N),
+        .PMP_G             (rv32_pkg::PMP_G)
     ) u_cpu (
         .clk_i        (clk_core),
         .rstn_i       (rstn_core),

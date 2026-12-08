@@ -106,7 +106,27 @@ module mmu #(
     output ifetch_req_t m_ireq_o,
     input  ifetch_rsp_t m_irsp_i,
     input  wire         m_irdy_c_i,
-    input  wire         m_irdy_nc_i
+    input  wire         m_irdy_nc_i,
+
+    // PMP on the physical addresses of translated accesses (pmp_check at
+    // the CPU top; tie the denies 0 without PMP). A deny is an ACCESS fault
+    // of the access's own type, below a page fault in priority:
+    //   I  : the stage's PA (i_pa), checked as a fetch at priv_i -- one
+    //        check per 8-byte block, as in fetch (granules >= 8 bytes).
+    //   D  : the DTLB lookup's PA (d_pa) with the effective privilege,
+    //        registered into dres_fault_q with the permission check.
+    //   PTW: the walker's PTE address (w_addr_q, a flop), checked as an S
+    //        read (spec: implicit page-table accesses are S accesses); a
+    //        denied PTE read is never issued and ends the walk with an
+    //        access fault.
+    output wire [XLEN-1:0] pmp_i_pa_o,
+    input  wire            pmp_i_deny_i,
+    output wire [XLEN-1:0] pmp_d_pa_o,
+    output wire            pmp_d_r_o,
+    output wire            pmp_d_w_o,
+    input  wire            pmp_d_deny_i,
+    output wire [XLEN-1:0] pmp_w_pa_o,
+    input  wire            pmp_w_deny_i
 );
 
     // =================================================================
@@ -228,6 +248,9 @@ module mmu #(
     wire d_walk_req = d_lookup && !d_usable;
     wire d_perm = perm_ok(dent, 1'b0, d_st, dpriv);
     wire d_af = c_atomic_i && d_pa[PERI_ADDR_BIT];
+    assign pmp_d_pa_o = d_pa;
+    assign pmp_d_r_o  = !c_dcap_i.we || c_amo_i;
+    assign pmp_d_w_o  = d_st;
 
     // The D port belongs to the MMU (buffer, outstanding read, walker) or
     // to the core's untranslated pass-through.
@@ -238,7 +261,8 @@ module mmu #(
     assign c_dfault_o    = d_xlate && c_dv && dres_v_q && dres_fault_q;
     assign c_dfault_pf_o = dres_pf_q;
 
-    wire w_port = (w_state_q == W_REQ) && !ob_v_q && !rd_pend_q;
+    wire w_port = (w_state_q == W_REQ) && !ob_v_q && !rd_pend_q && !pmp_w_deny_i;
+    assign pmp_w_pa_o = w_addr_q;
 
     always_comb begin
         // Downstream D-mem.
@@ -312,7 +336,8 @@ module mmu #(
     wire i_perm = perm_ok(ient, 1'b1, 1'b0, priv_i);
     wire i_stage_live = is_v_q && !if_v_q && !i_walking_q && i_xlate;
     wire [XLEN-1:0] i_pa = tlb_pa(ient, is_va_q);
-    wire i_range_af = (IMEM_ADDR_W < 32) && (|(i_pa >> IMEM_ADDR_W));
+    wire i_range_af = ((IMEM_ADDR_W < 32) && (|(i_pa >> IMEM_ADDR_W))) || pmp_i_deny_i;
+    assign pmp_i_pa_o = i_pa;
     wire i_send = i_stage_live && ihit && i_perm && !i_range_af;
     wire i_walk_req = i_stage_live && !ihit;
     wire i_fault_now = i_stage_live && ihit && (!i_perm || i_range_af);
@@ -468,7 +493,15 @@ module mmu #(
                         w_pf_q     <= 1'b0;
                     end else w_state_q <= W_REQ;
                 end
-                W_REQ: if (w_port && m_drsp_i.wready) w_state_q <= W_WAIT;
+                W_REQ:
+                if (pmp_w_deny_i) begin
+                    // PMP-denied PTE address: an access fault, never issued.
+                    w_state_q  <= W_IDLE;
+                    w_done_q   <= 1'b1;
+                    w_done_i_q <= w_for_i_q;
+                    w_fault_q  <= 1'b1;
+                    w_pf_q     <= 1'b0;
+                end else if (w_port && m_drsp_i.wready) w_state_q <= W_WAIT;
                 W_WAIT:
                 if (pte_rsp) begin
                     if (pte_next) begin
@@ -511,7 +544,7 @@ module mmu #(
                 end
             end else if (d_lookup && d_usable) begin
                 dres_v_q     <= 1'b1;
-                dres_fault_q <= !d_perm || d_af;
+                dres_fault_q <= !d_perm || d_af || pmp_d_deny_i;
                 dres_pf_q    <= !d_perm;
                 dres_pa_q    <= d_pa;
             end

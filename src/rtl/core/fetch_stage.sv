@@ -299,6 +299,18 @@ module fetch_stage #(
     // Fetch is translated (mmu.sv): the IMEM_ADDR_W range check is the MMU's,
     // on the physical address; a virtual pc here may be anywhere.
     input  wire         xlate_i,
+    // PMP (pmp_check at the CPU top; tie pmp_deny_i 0 without PMP). The
+    // checked address is req_pc_q, the oldest in-flight read -- a flop --
+    // and the answer is used on that read's response, exactly like the
+    // IMEM_ADDR_W range check: a denied block is dropped and pushed as one
+    // access-fault entry stamped req_pc_q. One check covers the whole 8-byte
+    // block because PMP granules are >= 8 bytes (rv32_pkg::PMP_G >= 1), so
+    // both words of a block always share a verdict, and an instruction that
+    // straddles into a denied block faults through decode's span path
+    // (epc = its own pc, tval = the denied block). Off under translation:
+    // the MMU checks the physical address and answers with imem_fault_i.
+    output wire [XLEN-1:0] pmp_addr_o,
+    input  wire            pmp_deny_i,
 
     // Push-time branch-predictor lookup. Fetch presents the PC stamp of each
     // word it is about to push; the predictor answers with a direction bit for
@@ -574,7 +586,9 @@ module fetch_stage #(
     // decodes IMEM_ADDR_W bits, so its answer is an alias of real
     // instructions: drop it and push one fault entry stamped with the exact
     // faulting PC instead. req_pc_q is a flop, so this check costs nothing.
-    wire rsp_fault = ((|(req_pc_q >> IMEM_ADDR_W)) && !xlate_i) || imem_fault_i;  // see pc_fault
+    wire rsp_fault = (((|(req_pc_q >> IMEM_ADDR_W)) || pmp_deny_i) && !xlate_i) ||
+        imem_fault_i;  // see pc_fault
+    assign pmp_addr_o = req_pc_q;
     wire do_rsp_data = do_rsp && !rsp_fault;  // push instruction words
     wire do_rsp_fault = do_rsp && rsp_fault;  // push one fault entry
     wire rsp_two = ~req_pc_q[2];  // target in low half -> push both words

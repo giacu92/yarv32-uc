@@ -174,6 +174,23 @@ package rv32_pkg;
     localparam int unsigned ITLB_N = 4;
     localparam int unsigned DTLB_N = 4;
 
+    // Physical Memory Protection (docs/mgmt_core_plan.md section 1). PMP_N =
+    // number of entries, 0..16 (pmpcfg0..3 / pmpaddr0..15 hold them; every
+    // other pmp CSR in 0x3A0-0x3EF reads 0 and ignores writes). 0 = no PMP:
+    // the pmp CSRs trap as illegal, exactly the core before PMP existed (the
+    // checkers and their ports elaborate to constants). PMP_G = granularity
+    // G of the privileged spec: the smallest region is 2^(G+2) bytes. It
+    // must be >= 1 when PMP_N > 0: fetch reads aligned 8-byte blocks and
+    // checks a block once (on the response, off req_pc_q), which is only
+    // exact if no granule is smaller than a block. Consequence (spec): NA4
+    // is not selectable, a write of A = NA4 reads back NAPOT (as Spike).
+    // PMP_N / PMP_G are the MCU / module defaults; the SoC top and sim_soc
+    // use SOC_PMP_N (0: OpenSBI probes PMP by the illegal-CSR trap and the
+    // Linux SoC netlist stays as it was). Sim A/B: VPARAMS="-GPMP_N=0".
+    localparam int unsigned PMP_N = 4;
+    localparam int unsigned PMP_G = 1;
+    localparam int unsigned SOC_PMP_N = 0;
+
     // Zilx (custom indexed loads under the standard AMO major opcode). 1 on
     // `main`, where firmware may use it; 0 on the Linux branch (`linux-soc`),
     // where no toolchain emits it and the opcode belongs to the A extension.

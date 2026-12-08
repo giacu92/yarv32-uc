@@ -20,6 +20,7 @@
         <File path="src/rtl/core/execute_stage.sv" type="file.verilog" enable="1"/>
         <File path="src/rtl/core/rv32imac_zicsr_zifencei.sv" type="file.verilog" enable="1"/>
         <File path="src/rtl/core/mmu.sv" type="file.verilog" enable="1"/>
+        <File path="src/rtl/core/pmp_check.sv" type="file.verilog" enable="1"/>
         <File path="src/rtl/utils/dport_32to64.sv" type="file.verilog" enable="1"/>
         <File path="impl/soc_rtl/native_ram_cache.sv" type="file.verilog" enable="1"/>
         <File path="impl/soc_rtl/cache_cntrl.sv" type="file.verilog" enable="1"/>

@@ -53,8 +53,9 @@ import rv32_pkg::*;
  *
  * Current limitations:
  *
- *   - No PMP. M + U always; S-mode, delegation and Sv32 with
- *     S_MODE_EN / SV32_EN (see trap_unit.sv, mmu.sv).
+ *   - M + U always; S-mode, delegation and Sv32 with S_MODE_EN /
+ *     SV32_EN (see trap_unit.sv, mmu.sv); PMP with PMP_N > 0 (the check
+ *     is on mem_addr_q, see "PMP" below; pmp_check.sv).
  *   - A misaligned access (LH/LHU at addr[0]=1, LW/SW at addr[1:0]!=0)
  *     raises a load/store-address-misaligned sync trap; a sub-word
  *     access crossing a word boundary is not handled.
@@ -87,7 +88,10 @@ module execute_stage #(
     parameter int unsigned LSU_LIVE_LOAD  = 1,
     // Sv32 (rv32_pkg::SV32_EN, plan T5): sfence.vma and satp writes flush the
     // TLBs and refetch; mmu.sv faults trap as page/access faults.
-    parameter int unsigned SV32_EN        = 0
+    parameter int unsigned SV32_EN        = 0,
+    // PMP (rv32_pkg::PMP_N): pmp_deny_i is the CPU top's pmp_check on
+    // mem_addr_q; a pmp CSR write refetches. 0 = no PMP (tie pmp_deny_i 0).
+    parameter int unsigned PMP_N          = rv32_pkg::PMP_N
 ) (
     input wire clk_i,
     input wire rstn_i,
@@ -207,6 +211,13 @@ module execute_stage #(
     input  wire mmu_fault_pf_i,
     output wire mem_amo_o,     // the D request is an AMO (store-type permission)
     output wire mem_atomic_o,  // LR/SC/AMO (access fault on a peri PA)
+    // PMP (PMP_N > 0). The check is on the CAPTURED address only: mem_addr_q
+    // and the op's direction, all flops. pmp_deny_i is ignored while D
+    // translation is on (the MMU checks the physical address then).
+    output wire [XLEN-1:0] pmp_addr_o,
+    output wire            pmp_r_o,     // the op reads (load, LR, AMO)
+    output wire            pmp_w_o,     // the op writes (store, SC, AMO)
+    input  wire            pmp_deny_i,
     output wire tlb_flush_o    // sfence.vma retires / satp written
 );
 
@@ -525,8 +536,35 @@ module execute_stage #(
     // mmu_flt_q: this EX_MEM_TRAP visit is an MMU fault (SV32_EN), raised
     // from the captured launch; it reuses the misaligned trap's path.
     logic mmu_flt_q, mmu_pf_q;
-    wire misaligned_trap = de_i.valid & (((LSU_LIVE_LOAD != 0) | mmu_flt_q) ?
+    // pmp_flt_q: likewise for a PMP fault (only needed to pick EX_MEM_TRAP
+    // as the trap state when LSU_LIVE_LOAD = 0).
+    logic pmp_flt_q;
+    wire misaligned_trap = de_i.valid & (((LSU_LIVE_LOAD != 0) | mmu_flt_q | pmp_flt_q) ?
         (ex_state_q == EX_MEM_TRAP) : ((ex_state_q == EX_MEM_LAUNCH) & mem_misaligned_q));
+
+    // -----------------------------------------------------------------
+    // PMP (PMP_N > 0). The verdict is a function of mem_addr_q, the op's
+    // direction (de_i) and CSR flops -- never of the live EA -- so it may
+    // reach control (stall_o, the retire, the bus enables) like any other
+    // flop-derived term. Two places act on it:
+    //   - a live D-mem load (LSU_LIVE_LOAD) has already been launched when
+    //     mem_addr_q is valid: reads have no side effects, so it completes,
+    //     and on its response a denied load does not write back, does not
+    //     retire and goes to EX_MEM_TRAP (an AMO's load phase checks R and
+    //     W together, so a denied AMO never reaches its store phase);
+    //   - every captured launch (stores, SC, AMO store phase, peri accesses,
+    //     every load with LSU_LIVE_LOAD = 0) is checked in EX_MEM_LAUNCH,
+    //     BEFORE it drives: a denied one never reaches a bus and goes to
+    //     EX_MEM_TRAP. The access fault (5 / 7, mtval = mem_addr_q) then comes
+    //     out of the misaligned trap's path: the address is aligned, so
+    //     mem_bad_is_access selects the access-fault cause.
+    // Off under D translation: the MMU checks the physical address and its
+    // fault arrives on mmu_fault_i.
+    // -----------------------------------------------------------------
+    wire pmp_deny = (PMP_N != 0) & pmp_deny_i & ~d_xlate_i;
+    assign pmp_addr_o = mem_addr_q;
+    assign pmp_r_o    = de_i.mem_read;
+    assign pmp_w_o    = de_i.mem_write;
 
     // An aligned pending request forks, and the fork is chosen so that only
     // ONE case drives the bus live: an aligned D-mem LOAD.
@@ -580,8 +618,11 @@ module execute_stage #(
     // is one AND and the failure it prevents is silent memory corruption.
     // A failing SC.W is captured like any store but never drives: sc_fail_q
     // is a flop, so this stays flop-derived.
-    wire sc_skip = mem_launch_state & de_i.is_sc & sc_fail_q;
-    wire captured_drive = mem_launch_state & de_i.valid & ~misaligned_trap & ~sc_skip;
+    // A PMP-denied SC faults even when it would fail (as Spike: the address
+    // is checked before the reservation), so pmp_deny outranks sc_skip.
+    wire sc_skip = mem_launch_state & de_i.is_sc & sc_fail_q & ~pmp_deny;
+    wire pmp_launch_fault = mem_launch_state & de_i.valid & ~misaligned_trap & pmp_deny;
+    wire captured_drive = mem_launch_state & de_i.valid & ~misaligned_trap & ~sc_skip & ~pmp_deny;
     wire mmu_fault_hit = (SV32_EN != 0) & captured_drive & mmu_fault_i;
     // The captured D-mem launch carries STORES only when LSU_LIVE_LOAD=1 (an
     // aligned D-mem load goes live and never reaches this state); it carries
@@ -617,6 +658,8 @@ module execute_stage #(
     // until rvalid.
     logic mem_done;
     assign mem_done = (ex_state_q == EX_MEM_WAIT) & lsu_rsp_wait.rvalid;
+    // The response of a PMP-denied (live) load: dropped, trap next cycle.
+    wire  pmp_load_fault = mem_done & pmp_deny;
 
     // A store only ever launches from EX_MEM_LAUNCH, so its retire pulse is
     // flop-derived: the state, the registered target bit, and the slave's
@@ -630,14 +673,14 @@ module execute_stage #(
     // An AMO's load response is NOT its retire: it goes on to the store
     // phase, and retires on that store's accept.
     logic mem_op_done;
-    assign mem_op_done = rd_phase ? (mem_done & ~de_i.is_amo) : store_done;
+    assign mem_op_done = rd_phase ? (mem_done & ~de_i.is_amo & ~pmp_deny) : store_done;
 
     logic div_running;
     assign div_running = (ex_state_q == EX_DIV_BUSY) & ~alu_result_valid;
     // Stall the launch + busy/wait cycles; the done cycle drops the stall
     // so decode advances (mem_running falls away the cycle mem_done=1).
     logic mem_running;
-    assign mem_running = (ex_state_q == EX_MEM_WAIT) & ~(mem_done & ~de_i.is_amo);
+    assign mem_running = (ex_state_q == EX_MEM_WAIT) & ~(mem_done & ~de_i.is_amo & ~pmp_deny);
     // A pending mem op stalls decode unless it is a store that got its accept
     // this cycle (posted -> retires now). EX_MEM_TRAP holds de_i for the
     // misaligned trap that fires from it.
@@ -700,6 +743,8 @@ module execute_stage #(
             // trap without ever driving.
             if (misaligned_trap)
                 ex_state_d = EX_IDLE;
+            // PMP-denied: never driven, trap from EX_MEM_TRAP next cycle.
+            else if (pmp_launch_fault) ex_state_d = EX_MEM_TRAP;
             else if (sc_skip) ex_state_d = EX_IDLE;  // failed SC retires undriven
             // MMU fault (in place of wready): trap from EX_MEM_TRAP next cycle,
             // off flops, exactly as a misaligned access does.
@@ -708,7 +753,10 @@ module execute_stage #(
             EX_MEM_TRAP: ex_state_d = EX_IDLE;  // trap raised this cycle
             EX_DIV_BUSY: if (alu_result_valid) ex_state_d = EX_IDLE;
             // An AMO's load response moves it to its store phase.
-            EX_MEM_WAIT: if (mem_done) ex_state_d = de_i.is_amo ? EX_MEM_LAUNCH : EX_IDLE;
+            // A PMP-denied load's response goes to the trap instead.
+            EX_MEM_WAIT:
+            if (mem_done)
+                ex_state_d = pmp_deny ? EX_MEM_TRAP : de_i.is_amo ? EX_MEM_LAUNCH : EX_IDLE;
             default: ex_state_d = EX_IDLE;
         endcase
     end
@@ -997,15 +1045,22 @@ module execute_stage #(
     wire satp_written = (SV32_EN != 0) & csr_we & (de_i.csr_addr == CSR_ADDR_SATP);
     wire xlate_fence = sfence_done | satp_written;
     assign tlb_flush_o = xlate_fence;
+    // A pmp CSR write refetches from pc_link (as satp does), so no
+    // instruction fetched -- and PMP-checked -- under the old entries runs
+    // after it: the spec's "PMP checks are synchronous" without an MMU.
+    wire pmp_written = (PMP_N != 0) & csr_we &
+        (de_i.csr_addr[11:4] inside {8'h3A, 8'h3B, 8'h3C, 8'h3D, 8'h3E});
 
     // MMU fault: registered for the one EX_MEM_TRAP cycle that raises it.
     always_ff @(posedge clk_i) begin
         if (!rstn_i) begin
             mmu_flt_q <= 1'b0;
             mmu_pf_q  <= 1'b0;
+            pmp_flt_q <= 1'b0;
         end else begin
             mmu_flt_q <= mmu_fault_hit;
             mmu_pf_q  <= mmu_fault_pf_i;
+            pmp_flt_q <= pmp_launch_fault | pmp_load_fault;
         end
     end
 
@@ -1084,7 +1139,7 @@ module execute_stage #(
     end
 
     // The AMO's load response: capture the new value for the store phase.
-    assign amo_capture = (ex_state_q == EX_MEM_WAIT) & mem_done & de_i.is_amo;
+    assign amo_capture = (ex_state_q == EX_MEM_WAIT) & mem_done & de_i.is_amo & ~pmp_deny;
 
     // AMO phase and SC outcome. The SC's pass/fail is decided at capture
     // (EX_IDLE, live EA) into a flop; the reservation it compares against is
@@ -1417,7 +1472,8 @@ module execute_stage #(
     // fence.i adds a third source: its retire redirects to pc_link. It needs
     // no new address -- a fence.i has branch_type BR_NONE, so branch_taken is
     // 0 and the existing mux already yields pc_link.
-    assign branch_valid_o   = mispredict | trap_redirect_req | fencei_done | xlate_fence;
+    assign branch_valid_o   = mispredict | trap_redirect_req | fencei_done | xlate_fence |
+        pmp_written;
     assign branch_nt_addr_o = branch_taken ? branch_target : pc_link;
     assign branch_addr_o    = trap_redirect_req ? trap_redirect_addr_i : branch_nt_addr_o;
     assign branch_trap_o    = trap_redirect_req;

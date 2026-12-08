@@ -70,7 +70,10 @@ module sim_top #(
     // -GSV32_EN=1 (with -GS_MODE_EN=1): Sv32 MMU (plan T5).
     parameter int          SV32_EN            = rv32_pkg::SV32_EN,
     // -GFE_OUT_REG=1: registered fetch buffer outputs (D80).
-    parameter int          FE_OUT_REG         = rv32_pkg::FE_OUT_REG
+    parameter int          FE_OUT_REG         = rv32_pkg::FE_OUT_REG,
+    // -GPMP_N=0: no PMP (the pre-PMP core). PMP_G: granularity (>= 1).
+    parameter int          PMP_N              = rv32_pkg::PMP_N,
+    parameter int          PMP_G              = rv32_pkg::PMP_G
 ) (
     input  wire       clk_i,
     input  wire       rstn_i,
@@ -162,7 +165,9 @@ module sim_top #(
         .SV32_EN           (SV32_EN),
         .ITLB_N            (rv32_pkg::ITLB_N),
         .DTLB_N            (rv32_pkg::DTLB_N),
-        .FE_OUT_REG        (FE_OUT_REG)
+        .FE_OUT_REG        (FE_OUT_REG),
+        .PMP_N             (PMP_N),
+        .PMP_G             (PMP_G)
     ) u_cpu (
         .clk_i        (clk_i),
         .rstn_i       (rstn_i),

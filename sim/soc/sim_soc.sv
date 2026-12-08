@@ -74,6 +74,9 @@ module sim_top #(
     parameter int                 SV32_EN            = rv32_pkg::SOC_SV32_EN,
     // -GFE_OUT_REG=1: registered fetch buffer outputs (D80).
     parameter int                 FE_OUT_REG         = rv32_pkg::SOC_FE_OUT_REG,
+    // PMP: off by default, as top_soc (SOC_PMP_N = 0). -GPMP_N=4 for an A/B.
+    parameter int                 PMP_N              = rv32_pkg::SOC_PMP_N,
+    parameter int                 PMP_G              = rv32_pkg::PMP_G,
     // Cache geometry, passed through to cache_cntrl (same names there):
     // log2 of the bytes PER CACHE -- the I and D caches always share one
     // size -- and the associativity. Defaults are the shipping 8 KiB 2-way;
@@ -170,7 +173,9 @@ module sim_top #(
         .SV32_EN  (SV32_EN),
         .ITLB_N   (rv32_pkg::ITLB_N),
         .DTLB_N   (rv32_pkg::DTLB_N),
-        .FE_OUT_REG(FE_OUT_REG)
+        .FE_OUT_REG(FE_OUT_REG),
+        .PMP_N(PMP_N),
+        .PMP_G(PMP_G)
     ) u_cpu (
         .clk_i       (clk_i),
         .rstn_i      (rstn_i),

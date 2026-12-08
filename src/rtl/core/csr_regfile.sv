@@ -47,7 +47,11 @@ module csr_regfile #(
     // m/scounteren, a 2-bit privilege, the S trap-write bundle.
     parameter int S_MODE_EN = 0,
     // Sv32 (rv32_pkg::SV32_EN, plan T5): satp.MODE becomes writable.
-    parameter int SV32_EN = 0
+    parameter int SV32_EN = 0,
+    // PMP (rv32_pkg::PMP_N / PMP_G): pmpcfg0..3 / pmpaddr0..15, PMP_N of
+    // them backed by flops; 0 = none (decode then traps every pmp CSR).
+    parameter int PMP_N = rv32_pkg::PMP_N,
+    parameter int PMP_G = rv32_pkg::PMP_G
 ) (
     input wire clk_i,
     input wire rstn_i,
@@ -139,7 +143,11 @@ module csr_regfile #(
     input  wire [1:0] priv_d_i,
     output wire [1:0] priv_o,
     // satp, for the MMU (SV32_EN).
-    output wire [XLEN-1:0] satp_o
+    output wire [XLEN-1:0] satp_o,
+    // PMP entries for the checkers (pmp_check.sv): the cfg bytes and the RAW
+    // pmpaddr values (each checker applies the granularity itself).
+    output wire [ ((PMP_N>0)?PMP_N:1)*8-1:0] pmpcfg_o,
+    output wire [((PMP_N>0)?PMP_N:1)*32-1:0] pmpaddr_o
 );
     // Index map: implemented CSRs packed into a 9-entry array. The case
     // statements below translate the 12-bit CSR address to/from this index.
@@ -198,6 +206,83 @@ module csr_regfile #(
     logic [XLEN-1:0] medeleg_q, mideleg_q, stvec_q, sscratch_q, sepc_q, scause_q, stval_q;
     logic [XLEN-1:0] satp_q;
     logic [2:0] mcounteren_q, scounteren_q;
+    // -----------------------------------------------------------------
+    // PMP CSRs (PMP_N > 0). pmpcfg k (0x3A0 + k) holds entries 4k..4k+3 on
+    // RV32; pmpaddr i is 0x3B0 + i. Entries >= PMP_N, and every other
+    // address in 0x3A0-0x3EF, read 0 and ignore writes (decode lets them
+    // through only with PMP_N > 0). WARL, following Spike:
+    //   - cfg bits 6:5 read 0; R = 0 with W = 1 stores W = 0;
+    //   - with G >= 1, A = NA4 is not selectable and stores NAPOT;
+    //   - a locked entry (L) ignores writes to its cfg and its pmpaddr, and
+    //     a locked TOR entry i also locks pmpaddr i-1 (its lower bound);
+    //   - pmpaddr reads back with bits [G-1:0] = 0 in OFF / TOR and bits
+    //     [G-2:0] = 1 in NAPOT; the stored value keeps every bit, so a mode
+    //     change shows the written bits again (rv32mi-pmpaddr).
+    // Reset: every entry OFF and unlocked (spec), pmpaddr 0.
+    // -----------------------------------------------------------------
+    localparam int PNW = (PMP_N > 0) ? PMP_N : 1;
+    logic [ 7:0] pmpcfg_q [PNW];
+    logic [31:0] pmpaddr_q[PNW];
+
+    function automatic logic [7:0] pmpcfg_legal(input logic [7:0] b);
+        logic [7:0] c;
+        c = b & 8'h9F;
+        if (!c[0]) c[1] = 1'b0;
+        if (PMP_G >= 1 && c[4:3] == 2'b10) c[4:3] = 2'b11;
+        return c;
+    endfunction
+
+    // Per entry, as wires (no function reads the arrays: yosys / sv2v and
+    // some vendor front ends do not take a module array inside a function):
+    //   pmpaddr_rv  the read view (granularity applied by mode);
+    //   pmpaddr_wok writable: entry not locked, and entry i+1 not a locked
+    //               TOR entry (whose lower bound this pmpaddr is).
+    logic [31:0] pmpaddr_rv[PNW];
+    logic [PNW-1:0] pmpaddr_wok;
+    always_comb begin
+        for (int i = 0; i < PNW; i++) begin
+            pmpaddr_rv[i] = pmpcfg_q[i][4] ?
+                (pmpaddr_q[i] | ((PMP_G >= 2) ? ((32'd1 << (PMP_G - 1)) - 32'd1) : 32'd0)) :
+                (pmpaddr_q[i] & ~((32'd1 << PMP_G) - 32'd1));
+            pmpaddr_wok[i] = !pmpcfg_q[i][7];
+            if (i + 1 < PNW)
+                if (pmpcfg_q[(i+1<PNW)?i+1 : i][7] && pmpcfg_q[(i+1<PNW)?i+1 : i][4:3] == 2'b01)
+                    pmpaddr_wok[i] = 1'b0;
+        end
+    end
+
+    wire pmpcfg_sel = (PMP_N != 0) && (csr_addr_i[11:4] == 8'h3A) && (csr_addr_i[3:2] == 2'b00);
+    wire pmpaddr_sel = (PMP_N != 0) && (csr_addr_i[11:4] == 8'h3B);
+    logic [XLEN-1:0] pmp_rdata;
+    always_comb begin
+        pmp_rdata = '0;
+        for (int i = 0; i < PMP_N; i++) begin
+            if (pmpcfg_sel && csr_addr_i[1:0] == 2'(i / 4)) pmp_rdata[8*(i%4)+:8] = pmpcfg_q[i];
+            if (pmpaddr_sel && csr_addr_i[3:0] == 4'(i)) pmp_rdata = pmpaddr_rv[i];
+        end
+    end
+
+    always_ff @(posedge clk_i) begin
+        if (!rstn_i) begin
+            for (int i = 0; i < PNW; i++) begin
+                pmpcfg_q[i]  <= '0;
+                pmpaddr_q[i] <= '0;
+            end
+        end else if (csr_wren_i) begin
+            for (int i = 0; i < PMP_N; i++) begin
+                if (pmpcfg_sel && csr_addr_i[1:0] == 2'(i / 4) && !pmpcfg_q[i][7])
+                    pmpcfg_q[i] <= pmpcfg_legal(csr_data_i[8*(i%4)+:8]);
+                if (pmpaddr_sel && csr_addr_i[3:0] == 4'(i) && pmpaddr_wok[i])
+                    pmpaddr_q[i] <= csr_data_i;
+            end
+        end
+    end
+
+    for (genvar i = 0; i < PNW; i++) begin : g_pmp_out
+        assign pmpcfg_o[8*i+:8]    = (PMP_N != 0) ? pmpcfg_q[i] : 8'd0;
+        assign pmpaddr_o[32*i+:32] = (PMP_N != 0) ? pmpaddr_q[i] : 32'd0;
+    end
+
     // mip as software reads it: the stored bits plus the S external line.
     wire [XLEN-1:0] mip_rd = S_MODE_EN ? (regs[8] | {22'b0, seip_i, 9'b0}) : regs[8];
 
@@ -236,7 +321,8 @@ module csr_regfile #(
             CSR_ADDR_STVAL:      csr_rdata = stval_q;
             CSR_ADDR_SIP:        csr_rdata = mip_rd & mideleg_q;
             CSR_ADDR_SATP:       csr_rdata = satp_q;
-            default:             csr_rdata = '0;  // Unimplemented CSRs read as 0
+            // pmp CSRs (0 with PMP_N = 0), else unimplemented: read as 0.
+            default:             csr_rdata = pmp_rdata;
         endcase
     end
 

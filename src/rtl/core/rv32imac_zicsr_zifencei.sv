@@ -89,7 +89,11 @@ module rv32imac_zicsr_zifencei #(
     parameter int ITLB_N = 4,
     parameter int DTLB_N = 4,
     // Fetch buffer outputs registered (fetch_stage.sv FE_OUT_REG, D80).
-    parameter int FE_OUT_REG = rv32_pkg::FE_OUT_REG
+    parameter int FE_OUT_REG = rv32_pkg::FE_OUT_REG,
+    // PMP (rv32_pkg::PMP_N / PMP_G): entries and granularity. 0 entries = no
+    // PMP CSRs (they trap) and no checkers: the pre-PMP core.
+    parameter int PMP_N = rv32_pkg::PMP_N,
+    parameter int PMP_G = rv32_pkg::PMP_G
 ) (
     input wire clk_i,
     input wire rstn_i,
@@ -176,6 +180,17 @@ module rv32imac_zicsr_zifencei #(
     wire                           ex_mem_amo, ex_mem_atomic, tlb_flush;
     wire                           mmu_d_xlate, mmu_dfault, mmu_dfault_pf;
     wire                           fe_mmu_fault, fe_mmu_fault_pf, fe_fault_pf, fe_xlate;
+    // PMP: entries (csr_regfile) and one checker per port (see the PMP
+    // block at the end).
+    localparam int PNW = (PMP_N > 0) ? PMP_N : 1;
+    wire            [   PNW*8-1:0] pmpcfg;
+    wire            [  PNW*32-1:0] pmpaddr;
+    wire            [    XLEN-1:0] fe_pmp_addr, ex_pmp_addr;
+    wire                           ex_pmp_r, ex_pmp_w;
+    wire                           fe_pmp_deny, ex_pmp_deny;
+    wire            [    XLEN-1:0] mmu_pmp_i_pa, mmu_pmp_d_pa, mmu_pmp_w_pa;
+    wire                           mmu_pmp_d_r, mmu_pmp_d_w;
+    wire                           mmu_pmp_i_deny, mmu_pmp_d_deny, mmu_pmp_w_deny;
 
     // F/D pipeline-register taps, consumed by the decode stage below.
     wire            [    XLEN-1:0] fe_pc;
@@ -321,6 +336,8 @@ module rv32imac_zicsr_zifencei #(
         .imem_fault_i     (fe_mmu_fault),
         .imem_fault_pf_i  (fe_mmu_fault_pf),
         .xlate_i          (fe_xlate),
+        .pmp_addr_o       (fe_pmp_addr),
+        .pmp_deny_i       (fe_pmp_deny),
         .fe_fault_pf_o    (fe_fault_pf),
         .inflight_o       (fe_inflight),
         .bp_push_o        (bp_push_req),
@@ -383,7 +400,9 @@ module rv32imac_zicsr_zifencei #(
 
     csr_regfile #(
         .S_MODE_EN(S_MODE_EN),
-        .SV32_EN  (SV32_EN)
+        .SV32_EN  (SV32_EN),
+        .PMP_N    (PMP_N),
+        .PMP_G    (PMP_G)
     ) u_csr_regfile (
         .clk_i         (clk_i),
         .rstn_i        (rstn_i),
@@ -425,7 +444,9 @@ module rv32imac_zicsr_zifencei #(
         .priv_we_i     (priv_we),
         .priv_d_i      (priv_d),
         .priv_o        (priv),
-        .satp_o        (csr_satp)
+        .satp_o        (csr_satp),
+        .pmpcfg_o      (pmpcfg),
+        .pmpaddr_o     (pmpaddr)
     );
 
     // Trap unit (combinational peer of the execute stage): consumes the
@@ -435,7 +456,8 @@ module rv32imac_zicsr_zifencei #(
     // resolved cause back to execute. int_pending / int_cause depend only on
     // the CSR taps (no loop through the triggers).
     trap_unit #(
-        .S_MODE_EN(S_MODE_EN)
+        .S_MODE_EN(S_MODE_EN),
+        .PMP_N    (PMP_N)
     ) u_trap (
         .mtvec_i         (csr_mtvec),
         .mepc_i          (csr_mepc),
@@ -480,7 +502,8 @@ module rv32imac_zicsr_zifencei #(
     decode_stage #(
         .BP_EN         (BP_EN),
         .BP_PUSH_LOOKUP(BP_PUSH_LOOKUP),
-        .S_MODE_EN     (S_MODE_EN)
+        .S_MODE_EN     (S_MODE_EN),
+        .PMP_N         (PMP_N)
     ) u_decode (
         .clk_i                (clk_i),
         .rstn_i               (rstn_i),
@@ -529,7 +552,8 @@ module rv32imac_zicsr_zifencei #(
     execute_stage #(
         .MUL_SHARED_DSP(MUL_SHARED_DSP),
         .LSU_LIVE_LOAD (LSU_LIVE_LOAD),
-        .SV32_EN       (SV32_EN)
+        .SV32_EN       (SV32_EN),
+        .PMP_N         (PMP_N)
     ) u_execute (
         .clk_i               (clk_i),
         .rstn_i              (rstn_i),
@@ -559,6 +583,10 @@ module rv32imac_zicsr_zifencei #(
         .mem_amo_o           (ex_mem_amo),
         .mem_atomic_o        (ex_mem_atomic),
         .tlb_flush_o         (tlb_flush),
+        .pmp_addr_o          (ex_pmp_addr),
+        .pmp_r_o             (ex_pmp_r),
+        .pmp_w_o             (ex_pmp_w),
+        .pmp_deny_i          (ex_pmp_deny),
         // Trap machinery: execute "exception logic" emits the triggers +
         // cause/tval/pc, imports the pending interrupt + its resolved cause
         // + the resolved redirect (from the trap unit). int_pending /
@@ -649,7 +677,15 @@ module rv32imac_zicsr_zifencei #(
             .m_ireq_o     (imem_req_o),
             .m_irsp_i     (imem_rsp_i),
             .m_irdy_c_i   (imem_rdy_c_i),
-            .m_irdy_nc_i  (imem_rdy_nc_i)
+            .m_irdy_nc_i  (imem_rdy_nc_i),
+            .pmp_i_pa_o   (mmu_pmp_i_pa),
+            .pmp_i_deny_i (mmu_pmp_i_deny),
+            .pmp_d_pa_o   (mmu_pmp_d_pa),
+            .pmp_d_r_o    (mmu_pmp_d_r),
+            .pmp_d_w_o    (mmu_pmp_d_w),
+            .pmp_d_deny_i (mmu_pmp_d_deny),
+            .pmp_w_pa_o   (mmu_pmp_w_pa),
+            .pmp_w_deny_i (mmu_pmp_w_deny)
         );
     end else begin : g_no_mmu
         assign imem_req_o      = fe_req;
@@ -666,6 +702,107 @@ module rv32imac_zicsr_zifencei #(
         assign mmu_d_xlate     = 1'b0;
         assign mmu_dfault      = 1'b0;
         assign mmu_dfault_pf   = 1'b0;
+        assign mmu_pmp_i_pa    = '0;
+        assign mmu_pmp_d_pa    = '0;
+        assign mmu_pmp_w_pa    = '0;
+        assign mmu_pmp_d_r     = 1'b0;
+        assign mmu_pmp_d_w     = 1'b0;
+    end
+
+    // -------------------------------------------------------------
+    // PMP checkers (PMP_N > 0), one per access port, each on flops:
+    //   fetch    req_pc_q, at the current privilege, as a fetch;
+    //   execute  mem_addr_q, at the effective data privilege (MPRV: MPP);
+    //   MMU      (SV32_EN) the I / D physical addresses and the walker's
+    //            PTE address, the walker as an S read.
+    // Without PMP the denies are constant 0 and nothing is instantiated.
+    // -------------------------------------------------------------
+    wire [1:0] mpp_eff = csr_mstatus[MSTATUS_MPP_HI:MSTATUS_MPP_LO];
+    wire [1:0] dpriv = ((priv == PRIV_M) && csr_mstatus[MSTATUS_MPRV_BIT]) ? mpp_eff : priv;
+    if (PMP_N != 0) begin : g_pmp
+        if (PMP_N > 16) begin : g_bad_n
+            $error("PMP_N = %0d: at most 16 entries (pmpcfg0..3)", PMP_N);
+        end
+        if (PMP_G < 1) begin : g_bad_g
+            $error("PMP_G = 0: fetch checks 8-byte blocks, granules must be >= 8 bytes");
+        end
+        pmp_check #(
+            .PMP_N(PMP_N),
+            .PMP_G(PMP_G)
+        ) u_pmp_i (
+            .cfg_i (pmpcfg),
+            .addr_i(pmpaddr),
+            .pa_i  (fe_pmp_addr),
+            .priv_i(priv),
+            .r_i   (1'b0),
+            .w_i   (1'b0),
+            .x_i   (1'b1),
+            .deny_o(fe_pmp_deny)
+        );
+        pmp_check #(
+            .PMP_N(PMP_N),
+            .PMP_G(PMP_G)
+        ) u_pmp_d (
+            .cfg_i (pmpcfg),
+            .addr_i(pmpaddr),
+            .pa_i  (ex_pmp_addr),
+            .priv_i(dpriv),
+            .r_i   (ex_pmp_r),
+            .w_i   (ex_pmp_w),
+            .x_i   (1'b0),
+            .deny_o(ex_pmp_deny)
+        );
+        if (SV32_EN != 0) begin : g_mmu_pmp
+            pmp_check #(
+                .PMP_N(PMP_N),
+                .PMP_G(PMP_G)
+            ) u_pmp_mi (
+                .cfg_i (pmpcfg),
+                .addr_i(pmpaddr),
+                .pa_i  (mmu_pmp_i_pa),
+                .priv_i(priv),
+                .r_i   (1'b0),
+                .w_i   (1'b0),
+                .x_i   (1'b1),
+                .deny_o(mmu_pmp_i_deny)
+            );
+            pmp_check #(
+                .PMP_N(PMP_N),
+                .PMP_G(PMP_G)
+            ) u_pmp_md (
+                .cfg_i (pmpcfg),
+                .addr_i(pmpaddr),
+                .pa_i  (mmu_pmp_d_pa),
+                .priv_i(dpriv),
+                .r_i   (mmu_pmp_d_r),
+                .w_i   (mmu_pmp_d_w),
+                .x_i   (1'b0),
+                .deny_o(mmu_pmp_d_deny)
+            );
+            pmp_check #(
+                .PMP_N(PMP_N),
+                .PMP_G(PMP_G)
+            ) u_pmp_mw (
+                .cfg_i (pmpcfg),
+                .addr_i(pmpaddr),
+                .pa_i  (mmu_pmp_w_pa),
+                .priv_i(PRIV_S),
+                .r_i   (1'b1),
+                .w_i   (1'b0),
+                .x_i   (1'b0),
+                .deny_o(mmu_pmp_w_deny)
+            );
+        end else begin : g_no_mmu_pmp
+            assign mmu_pmp_i_deny = 1'b0;
+            assign mmu_pmp_d_deny = 1'b0;
+            assign mmu_pmp_w_deny = 1'b0;
+        end
+    end else begin : g_no_pmp
+        assign fe_pmp_deny    = 1'b0;
+        assign ex_pmp_deny    = 1'b0;
+        assign mmu_pmp_i_deny = 1'b0;
+        assign mmu_pmp_d_deny = 1'b0;
+        assign mmu_pmp_w_deny = 1'b0;
     end
 
 endmodule

@@ -241,7 +241,9 @@ module top_soc #(
         .SV32_EN           (rv32_pkg::SOC_SV32_EN),
         .ITLB_N            (rv32_pkg::ITLB_N),
         .DTLB_N            (rv32_pkg::DTLB_N),
-        .FE_OUT_REG        (rv32_pkg::SOC_FE_OUT_REG)
+        .FE_OUT_REG        (rv32_pkg::SOC_FE_OUT_REG),
+        .PMP_N             (rv32_pkg::SOC_PMP_N),
+        .PMP_G             (rv32_pkg::PMP_G)
     ) u_cpu (
         .clk_i        (clk_core),
         .rstn_i       (rstn_core),

@@ -17,6 +17,7 @@
         <File path="src/rtl/core/reg_file.sv" type="file.verilog" enable="1"/>
         <File path="src/rtl/core/rv32imac_zicsr_zifencei.sv" type="file.verilog" enable="1"/>
         <File path="src/rtl/core/mmu.sv" type="file.verilog" enable="1"/>
+        <File path="src/rtl/core/pmp_check.sv" type="file.verilog" enable="1"/>
         <File path="src/rtl/core/top_module.sv" type="file.verilog" enable="1"/>
         <File path="src/rtl/core/trap_unit.sv" type="file.verilog" enable="1"/>
         <File path="src/rtl/pkg/rv32_pkg.sv" type="file.verilog" enable="1"/>

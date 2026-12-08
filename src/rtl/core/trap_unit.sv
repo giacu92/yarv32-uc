@@ -48,7 +48,8 @@ import rv32_pkg::*;
 *   trap entry to S (S_MODE_EN, delegated via medeleg/mideleg from S or U):
 *     SPIE<=SIE, SIE<=0, SPP<=current mode, mode<=S; sepc/scause/stval
 *     written instead of mepc/mcause/mtval; target stvec.
-*   mret: MIE<=MPIE, MPIE<=1, mode<=MPP, MPP<=00 (U); MPRV<=0 unless MPP=M.
+*   mret: MIE<=MPIE, MPIE<=1, mode<=MPP, MPP<=00 (U); MPRV<=0 unless MPP=M
+*         (S builds, and M + U builds with PMP).
 *   sret: SIE<=SPIE, SPIE<=1, mode<=SPP, SPP<=0 (U); MPRV<=0.
 *
 * Interrupts (S_MODE_EN): pending = mip & mie. Bits not in mideleg are
@@ -64,7 +65,12 @@ import rv32_pkg::*;
 */
 
 module trap_unit #(
-    parameter int S_MODE_EN = 0
+    parameter int S_MODE_EN = 0,
+    // PMP (rv32_pkg::PMP_N): mstatus.MPRV matters without S too (it selects
+    // the privilege PMP checks M's loads and stores with), so mret clears it
+    // on the way out of M as the spec requires. 0 = the pre-PMP behaviour of
+    // the M + U core (MPRV is a plain stored bit there).
+    parameter int PMP_N = rv32_pkg::PMP_N
 ) (
     // CSR taps (combinational reads from csr_regfile).
     input wire [XLEN-1:0] mtvec_i,
@@ -254,7 +260,7 @@ module trap_unit #(
             mstatus_new[MSTATUS_MPIE_BIT]              = 1'b1;
             // MPP <- least-privileged supported mode (U).
             mstatus_new[MSTATUS_MPP_HI:MSTATUS_MPP_LO] = MSTATUS_MPP_U;
-            if (S_MODE_EN && mpp != PRIV_M) mstatus_new[MSTATUS_MPRV_BIT] = 1'b0;
+            if ((S_MODE_EN || PMP_N != 0) && mpp != PRIV_M) mstatus_new[MSTATUS_MPRV_BIT] = 1'b0;
             priv_new = S_MODE_EN ? mpp : ((mpp == PRIV_M) ? PRIV_M : PRIV_U);
         end else if (S_MODE_EN && sret_i) begin
             mstatus_new[MSTATUS_SIE_BIT]  = mstatus_i[MSTATUS_SPIE_BIT];

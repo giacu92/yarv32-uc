@@ -106,7 +106,12 @@ module decode_stage #(
     parameter int BP_PUSH_LOOKUP = 1,
     // Supervisor mode (rv32_pkg::S_MODE_EN): S CSRs and their privilege
     // checks, sret, sfence.vma, TVM/TSR/TW, counter enables.
-    parameter int S_MODE_EN = 0
+    parameter int S_MODE_EN = 0,
+    // PMP (rv32_pkg::PMP_N): > 0 makes every pmp CSR address (pmpcfg0-15,
+    // pmpaddr0-63) known, M-only like the rest of 0x3xx; the ones beyond
+    // PMP_N read 0 and ignore writes in csr_regfile, the spec's read-only-zero
+    // form. 0 keeps them illegal, the trap OpenSBI's PMP probe relies on.
+    parameter int PMP_N = rv32_pkg::PMP_N
 ) (
     input wire clk_i,
     input wire rstn_i,
@@ -707,7 +712,8 @@ module decode_stage #(
                 CSR_ADDR_SCOUNTEREN, CSR_ADDR_SSCRATCH, CSR_ADDR_SEPC, CSR_ADDR_SCAUSE,
                 CSR_ADDR_STVAL, CSR_ADDR_SIP, CSR_ADDR_SATP:
             return S_MODE_EN != 0;
-            default: return 1'b0;
+            // pmpcfg0-15 (0x3A0-0x3AF), pmpaddr0-63 (0x3B0-0x3EF).
+            default: return (PMP_N != 0) && (a[11:4] inside {8'h3A, 8'h3B, 8'h3C, 8'h3D, 8'h3E});
         endcase
     endfunction
 

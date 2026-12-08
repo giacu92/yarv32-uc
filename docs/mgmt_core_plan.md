@@ -23,7 +23,7 @@ expected to be parameter-gated so it can be left out of it.
 
 | # | Gap | Why it matters for a management core | Effort | Status |
 |---|-----|--------------------------------------|--------|--------|
-| 1 | PMP | U-mode without PMP isolates nothing: a U task can read/write all memory | 1-2 weeks | done in RTL + sim (branch `pmp`); MCU PnR pending |
+| 1 | PMP | U-mode without PMP isolates nothing: a U task can read/write all memory | 1-2 weeks | **done** (main; mcu-r11-pmp +0.928 ns at 50 MHz) |
 | 2 | Debug (RISC-V Debug Spec 0.13/1.0 + JTAG DTM) | bring-up and field recovery need halt / step / register and memory access | 3-5 weeks | open |
 | 3 | Deterministic interrupt latency | supervisory loops need bounded response | 1-2 weeks | partial: BP_EN knob and TCM build exist |
 | 4 | Production-grade verification | formal ISA proof + random instruction streams + coverage | 3-4 weeks | partial: riscv-tests, Spike cosim, oracles |
@@ -35,7 +35,7 @@ spec allows the EEI to trap them; keep as is.
 
 ## 1. PMP
 
-**Status: implemented (branch `pmp`), sim-verified, MCU PnR not yet run.**
+**Status: done.** In main since e70f984. MCU PnR mcu-r11-pmp: worst setup +0.928 ns, hold +0.210 at 50 MHz (main without PMP, mcu-r9-main: +0.770); logic 9 291 -> 10 603 LUT4+ALU (+1 312, +6 % of the device), registers 3 591 -> 3 744; PMP absent from the top-25 paths (fetch `head_q` cone again); zero cycle cost.
 - [x] `PMP_N` (package, MCU 4) / `SOC_PMP_N` (0: the SoC netlist is unchanged)
   / `PMP_G` = 1 (8-byte granule, chosen so one I-side check covers an aligned
   64-bit fetch block; `PMP_G` = 0 is rejected at elaboration). NA4 is not
@@ -58,7 +58,7 @@ spec allows the EEI to trap them; keep as is.
   oracle (28 checks) in `make regress`, Spike cosim `sim/cosim/pmp`, 11
   mutants all killed.
 - [x] yosys estimate, MCU: +155 FF, BSRAM and DSP unchanged.
-- [ ] MCU PnR at 50 MHz with the latched D-side verdict (new path: EA -> PMP -> `pmp_deny_q`, ends at a flop).
+- [x] MCU PnR at 50 MHz with the latched D-side verdict: mcu-r11-pmp +0.928 ns.
 - [ ] No dedicated oracle for a PMP-denied page-table walk (covered only by
   review; the `sv32` cosim runs with PMP open).
 

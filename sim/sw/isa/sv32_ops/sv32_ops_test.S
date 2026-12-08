@@ -56,6 +56,8 @@
  *      start of the invalid page.
  */
 
+#include "pmp_open.h"
+
     .section .text.init, "ax"
 /* No linker relaxation: it deletes bytes after the assembler has resolved
  * `.org 0xFFE` below, which moved the spanning half to 0xFFC. */
@@ -103,6 +105,8 @@
 
     .globl _start
 _start:
+    /* PMP (MCU default PMP_N = 4) denies S/U everything until opened. */
+    PMP_OPEN_ALL
     la      t0, m_handler
     csrw    mtvec, t0
     li      s10, -1

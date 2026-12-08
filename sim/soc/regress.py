@@ -12,6 +12,7 @@ soc_sdtest against the SD card model as SDHC and as SDSC).
 Skipped, with the reason printed:
   ifault  -- it jumps to 0x100000 expecting an instruction access fault; on
              the SoC that address is SDRAM (fetch faults only at >= 16 MiB).
+  pmp_isolation -- on a build without PMP (the default, SOC_PMP_N = 0).
 """
 import os, re, subprocess, sys
 
@@ -23,6 +24,9 @@ SIM = os.path.dirname(HERE)
 GLOBAL = os.environ.get('SOC_PLUSARGS', '').split()
 BIN = os.environ.get('SOC_BIN', os.path.join(HERE, 'obj_soc', 'Vsim_top'))
 SKIP = {'ifault': 'fault boundary is 16 MiB on the SoC, the test expects 16 KiB'}
+# The build's PMP entries (Makefile PMP_N_EFF: -GPMP_N= else SOC_PMP_N).
+if int(os.environ.get('PMP_N_EFF', '0') or 0) == 0:
+    SKIP['pmp_isolation'] = 'no PMP in this build (SOC_PMP_N = 0; -GPMP_N=4 to run it)'
 MULT = int(os.environ.get('SOC_CYC_MULT', '8'))
 EXTRA = 20000  # SDRAM power-up wait (200 us at 50 MHz = 10000) + margin
 

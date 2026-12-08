@@ -27,6 +27,7 @@ RTL := \
 	../src/rtl/core/execute_stage.sv \
 	../src/rtl/core/rv32imac_zicsr_zifencei.sv \
 	../src/rtl/core/mmu.sv \
+	../src/rtl/core/pmp_check.sv \
 	../src/rtl/utils/native_ram.sv \
 	mem_fuzz.sv \
 	../src/rtl/utils/clint.sv \
@@ -120,6 +121,7 @@ REGRESS_TESTS := \
 	umode_ops:isa/umode_ops/build:20000:probe@0x2000=600d \
 	smode_ops:isa/smode_ops/build:40000:probe@0x2000=600d \
 	sv32_ops:isa/sv32_ops/build:60000:probe@0x2000=600d \
+	pmp_isolation:isa/pmp_isolation/build:20000:probe@0x2000=600d \
 	amo_ops:isa/amo_ops/build:20000:probe@0x2000=600d \
 	amo_stress:amo_stress/build:400000:trace:x10=600d \
 	fencei_ops:isa/fencei_ops/build:20000:probe@0x2000=600d \
@@ -187,6 +189,10 @@ regress: $(TOP)
 	    dir=$$(echo  "$$t" | cut -d: -f2); \
 	    maxc=$$(( $$(echo "$$t" | cut -d: -f3) * $(REGRESS_CYC_MULT) )); \
 	    check=$$(echo "$$t" | cut -d: -f4-); \
+	    case "$$name:$(VPARAMS)" in pmp_isolation:*PMP_N=0*) \
+	        printf '%-15s %-6s %s\n' "$$name" SKIP "no PMP in this build (-GPMP_N=0)"; \
+	        skip=$$((skip+1)); continue;; \
+	    esac; \
 	    if [ ! -f "sw/$$dir/imem.hex" ]; then \
 	        printf '%-15s %-6s %s\n' "$$name" SKIP "not built -- run: make -C sw/$${dir%/*}"; \
 	        skip=$$((skip+1)); continue; \
@@ -294,7 +300,10 @@ regress-fuzz: $(TOP)
 #                     the case loads from a `.dword` the test embeds in its
 #                     own .text, i.e. from the I-mem, through a data load.
 #                     Cases 2-5 and 8-30 (every actual RVC encoding) pass.
-#   rv32mi-pmpaddr    No PMP.
+#   rv32mi-pmpaddr    Only with VPARAMS="-GPMP_N=0" (no PMP: the env's pmp
+#                     writes are skipped and the test's own trap fails it).
+#                     The default MCU build has PMP (rv32_pkg::PMP_N = 4,
+#                     G = 1) and passes it.
 #   rv32si-*          Run only when VPARAMS carries S_MODE_EN=1 (an S-less
 #                     core has no stvec/medeleg; the suite is meaningless
 #                     there, not failing).
@@ -316,8 +325,10 @@ COMPLIANCE_MAXC ?= 100000
 COMPLIANCE_XFAIL := \
 	rv32ui-fence_i:539 \
 	rv32ui-ma_data:539 \
-	rv32uc-rvc:d \
-	rv32mi-pmpaddr:3
+	rv32uc-rvc:d
+ifneq ($(findstring PMP_N=0,$(VPARAMS)),)
+COMPLIANCE_XFAIL += rv32mi-pmpaddr:3
+endif
 ifneq ($(findstring S_MODE_EN=1,$(VPARAMS)),)
 COMPLIANCE_XFAIL += \
 	rv32mi-illegal:5

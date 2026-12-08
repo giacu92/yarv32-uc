@@ -31,6 +31,8 @@
  *      idle loop depends on it; the pre-fix core halted forever.
  */
 
+#include "pmp_open.h"
+
     .section .text.init, "ax"
 
     .equ    MSIP_ADDR, 0x10010000
@@ -54,6 +56,8 @@
 
     .globl _start
 _start:
+    /* PMP (MCU default PMP_N = 4) denies S/U everything until opened. */
+    PMP_OPEN_ALL
     la      t0, trap_handler
     csrw    mtvec, t0
     li      s10, -1                 /* no trap expected */

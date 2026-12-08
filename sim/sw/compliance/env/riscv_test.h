@@ -12,7 +12,8 @@
 //      the D-mem, not next to the code.
 //
 //   2. Its reset vector programs CSRs this core does not implement (satp,
-//      pmpaddr0/pmpcfg0, mnstatus, medeleg/mideleg). Today those writes are
+//      mnstatus, medeleg/mideleg; pmpaddr0/pmpcfg0 only with PMP_N = 0 --
+//      INIT_PMP below is kept, made safe for that case). Today those writes are
 //      silently ignored (unimplemented CSR addresses read 0 / drop writes), so
 //      they would be harmless -- but making the environment depend on that is
 //      exactly backwards: plan item 5 is to start trapping illegal CSR access,
@@ -143,6 +144,22 @@
 #define FILTER_TRAP
 #define FILTER_PAGE_FAULT
 
+// Upstream's INIT_PMP, verbatim in effect: open all of memory to S/U via
+// PMP entry 0 (pmpaddr0 = all ones, NAPOT RWX), with mtvec pointing past the
+// writes so a core WITHOUT PMP (PMP_N = 0, e.g. the Linux SoC, where the pmp
+// CSRs trap as illegal) simply skips them. Needed since the MCU core has PMP
+// (rv32_pkg::PMP_N = 4): S/U are denied everything until an entry grants it,
+// so every rv32u* body (which runs in U) would fault on its first fetch.
+#define INIT_PMP                                                        \
+  la t0, 1f;                                                            \
+  csrw mtvec, t0;                                                       \
+  li t0, -1;                                                            \
+  csrw pmpaddr0, t0;                                                    \
+  li t0, PMP_NAPOT | PMP_R | PMP_W | PMP_X;                             \
+  csrw pmpcfg0, t0;                                                     \
+  .align 2;                                                             \
+1:
+
 #define RVTEST_CODE_BEGIN                                               \
         .section .text.init;                                            \
         .align  6;                                                      \
@@ -190,6 +207,7 @@ write_tohost:                                                           \
   1:    j 1b;                                                           \
 reset_vector:                                                           \
         INIT_XREG;                                                      \
+        INIT_PMP;                                                       \
         li TESTNUM, 0;                                                  \
         la t0, trap_vector;                                             \
         csrw mtvec, t0;                                                 \

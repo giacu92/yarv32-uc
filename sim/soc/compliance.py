@@ -26,7 +26,7 @@ VENV = os.environ.get('COMPLIANCE_ENV', 'p') == 'v'
 BUILD = os.path.join(SIM, 'sw', 'compliance', 'build-v' if VENV else 'build')
 XFAIL = {
     'rv32ui-ma_data': '539',  # misaligned load/store traps; the test has no handler
-    'rv32mi-pmpaddr': '3',    # no PMP
+    'rv32mi-pmpaddr': '3',    # no PMP (SOC_PMP_N = 0); dropped below with -GPMP_N=
 }
 if VENV:
     # In the v env a misaligned access is not delegated (vm.c delegates only
@@ -40,6 +40,9 @@ S_MODE = os.environ.get('S_MODE', '') not in ('', '0')
 SV32 = os.environ.get('SV32', '') not in ('', '0')
 if VENV and not (S_MODE and SV32):
     sys.exit('compliance-v needs an S + Sv32 build (the default; drop -GS_MODE_EN=0 / -GSV32_EN=0)')
+# The build's PMP entries (Makefile PMP_N_EFF): with PMP, pmpaddr passes.
+if int(os.environ.get('PMP_N_EFF', '0') or 0) != 0:
+    XFAIL.pop('rv32mi-pmpaddr', None)
 if S_MODE and not SV32 and not VENV:
     XFAIL['rv32si-dirty'] = '7'   # needs Sv32 (A/D bits): passes with SV32_EN=1
 

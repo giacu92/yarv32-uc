@@ -37,6 +37,7 @@ RTL := \
 	$(CORE)/core/execute_stage.sv \
 	$(CORE)/core/rv32imac_zicsr_zifencei.sv \
 	$(CORE)/core/mmu.sv \
+	$(CORE)/core/pmp_check.sv \
 	$(CORE)/utils/dport_32to64.sv \
 	$(SNAP)/src/rtl/native_ram.sv \
 	$(SNAP)/src/rtl/cache_cntrl.sv \
@@ -59,6 +60,10 @@ pkg_val = $(shell sed -nE 's/^\s*localparam int unsigned $(1) = ([0-9]+);.*/\1/p
 vp_val = $(lastword $(patsubst -G$(1)=%,%,$(filter -G$(1)=%,$(VPARAMS))))
 S_MODE_EFF := $(or $(call vp_val,S_MODE_EN),$(call pkg_val,SOC_S_MODE_EN))
 SV32_EFF := $(or $(call vp_val,SV32_EN),$(call pkg_val,SOC_SV32_EN))
+# Effective PMP entries (rv32_pkg::SOC_PMP_N unless -GPMP_N=): regress.py
+# skips pmp_isolation without PMP, compliance.py keys rv32mi-pmpaddr on it.
+PMP_EFF := $(or $(call vp_val,PMP_N),$(call pkg_val,SOC_PMP_N))
+export PMP_N_EFF := $(PMP_EFF)
 ifeq ($(S_MODE_EFF)$(SV32_EFF),01)
 $(error SV32_EN=1 needs S_MODE_EN=1 -- the nommu SoC is VPARAMS="-GS_MODE_EN=0 -GSV32_EN=0")
 endif

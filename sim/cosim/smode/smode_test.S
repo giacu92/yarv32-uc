@@ -18,9 +18,13 @@
  * norvc throughout, so the "+4" epc advance is always right.
  */
     .option norvc
+#include "pmp_open.h"
+
     .section .text.init, "ax"
     .global _start
 _start:
+    /* PMP (MCU default PMP_N = 4) denies S/U everything until opened. */
+    PMP_OPEN_ALL
     li      sp, 0x4000
     la      t0, m_handler
     csrw    mtvec, t0

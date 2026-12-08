@@ -7,6 +7,7 @@
 
 SCRIPT_DIR := $(dir $(realpath $(lastword $(MAKEFILE_LIST))))
 COSIM_DIR  := $(SCRIPT_DIR)../
+COMSW      := $(SCRIPT_DIR)../../sw/common
 SPIKE      := $(COSIM_DIR)riscv-isa-sim-install/bin/spike
 
 RISCV_PREFIX ?= $(HOME)/_toolchains/riscv32-ilp32d--glibc--stable-2025.08-1/bin/riscv32-buildroot-linux-gnu
@@ -26,7 +27,7 @@ ABI  := ilp32
 # The other firmware Makefiles already carry these; this one was missed,
 # so the co-sim could not build here at all.
 CFLAGS := -march=$(ARCH) -mabi=$(ABI) -nostdlib -nostartfiles -ffreestanding \
-          -fno-builtin -fomit-frame-pointer -O2 -g -fno-pie
+          -fno-builtin -fomit-frame-pointer -O2 -g -fno-pie -I$(COMSW)
 LDFLAGS := -march=$(ARCH) -mabi=$(ABI) -nostdlib -nostartfiles -ffreestanding \
            -T link.ld -Wl,--no-relax -Wl,--no-check-sections -no-pie -Wl,-N
 

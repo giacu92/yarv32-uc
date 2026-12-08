@@ -23,7 +23,7 @@ expected to be parameter-gated so it can be left out of it.
 
 | # | Gap | Why it matters for a management core | Effort | Status |
 |---|-----|--------------------------------------|--------|--------|
-| 1 | PMP | U-mode without PMP isolates nothing: a U task can read/write all memory | 1-2 weeks | open |
+| 1 | PMP | U-mode without PMP isolates nothing: a U task can read/write all memory | 1-2 weeks | done in RTL + sim (branch `pmp`); MCU PnR pending |
 | 2 | Debug (RISC-V Debug Spec 0.13/1.0 + JTAG DTM) | bring-up and field recovery need halt / step / register and memory access | 3-5 weeks | open |
 | 3 | Deterministic interrupt latency | supervisory loops need bounded response | 1-2 weeks | partial: BP_EN knob and TCM build exist |
 | 4 | Production-grade verification | formal ISA proof + random instruction streams + coverage | 3-4 weeks | partial: riscv-tests, Spike cosim, oracles |
@@ -34,6 +34,30 @@ expected to be parameter-gated so it can be left out of it.
 spec allows the EEI to trap them; keep as is.
 
 ## 1. PMP
+
+**Status: implemented (branch `pmp`), sim-verified, MCU PnR not yet run.**
+- [x] `PMP_N` (package, MCU 4) / `SOC_PMP_N` (0: the SoC netlist is unchanged)
+  / `PMP_G` = 1 (8-byte granule, chosen so one I-side check covers an aligned
+  64-bit fetch block; `PMP_G` = 0 is rejected at elaboration). NA4 is not
+  selectable with G >= 1 and WARLs to NAPOT, as on Spike.
+- [x] `pmp_check.sv`: OFF / TOR / NAPOT, lowest match wins, L enforces on M.
+  CSRs 0x3A0-0x3EF decode; unimplemented ones read 0 and ignore writes. L
+  locks cfg + pmpaddr, and pmpaddr[i-1] under a locked TOR entry.
+- [x] I side on `req_pc_q` at the response; D side on `mem_addr_q`, MPRV/MPP
+  privilege. Denied live loads complete then trap with no writeback; captured
+  launches (stores, AMO, SC, peri) trap before the bus is driven. A pmp CSR
+  write refetches. `mret` to a non-M mode clears MPRV whenever PMP exists.
+- [x] Sv32: PA checked in the MMU path (I, D), page-table walker reads
+  checked as S reads (a denied PTE read is never issued, raises the access
+  fault of the original access).
+- [x] `rv32mi-pmpaddr` passes (XFAIL only on `PMP_N=0`); `pmp_isolation`
+  oracle (28 checks) in `make regress`, Spike cosim `sim/cosim/pmp`, 11
+  mutants all killed.
+- [x] yosys estimate, MCU: +155 FF, BSRAM and DSP unchanged.
+- [ ] MCU PnR at 50 MHz (new D-side path: `mem_addr_q` -> PMP -> stall).
+- [ ] No dedicated oracle for a PMP-denied page-table walk (covered only by
+  review; the `sv32` cosim runs with PMP open).
+
 
 **Scope.** `PMP_N` entries (parameter, 0 = today's core, default 4 for the
 management build, 0 for the SoC unless Linux wants it), `pmpcfg0..` /

@@ -147,6 +147,9 @@ make compliance VPARAMS="-GS_MODE_EN=1"               # also runs rv32si
 
 Expected failures are listed in `COMPLIANCE_XFAIL`; a test that starts
 passing (`XPASS`) fails the target, because the list is then stale.
+`rv32mi-pmpaddr` is expected to fail only when the build has no PMP
+(`VPARAMS="-GPMP_N=0"`, the SoC's `SOC_PMP_N=0`). The env opens PMP at reset
+(`INIT_PMP`, trap-skipped without PMP) because the RTL resets every entry OFF.
 
 ## Unit testbenches (`hw/`)
 
@@ -184,6 +187,7 @@ a harness directory does everything, including building Spike once via
 | `amo_stress` | `sw/amo_stress`, A extension |
 | `smode` | delegated traps, `sret`, M/S/U transitions (RTL `S_MODE_EN=1`, Spike `--priv=msu`) |
 | `sv32` | `sw/isa/sv32_ops`: page walks, faults, SUM/MXR/MPRV, `sfence.vma` |
+| `pmp` | `sw/isa/pmp_isolation` built `-DNO_MMIO`: WARL, TOR/NAPOT, locks, U/MPRV denials (Spike `--priv=mu --pmpregions=4 --pmpgranularity=8`) |
 
 Images put `.data` at 0x2000 so Spike's one address space holds code and
 data disjoint; Dhrystone (D-mem from 0) cannot be co-simulated. The sim's
@@ -208,7 +212,8 @@ make linux-flash     # SPI-flash boot path (obsolete loader only)
 
 `regress` merges each Harvard image pair into one SDRAM image
 (`mkimage.py`), skips `ifault` (the fault boundary is 16 MiB here), and adds
-the SoC-only tests `soc_torture` and `soc_sdtest` (SDHC and SDSC). Knobs:
+the SoC-only tests `soc_torture` and `soc_sdtest` (SDHC and SDSC).
+`pmp_isolation` is skipped when the build's effective `PMP_N` is 0. Knobs:
 `SOC_PLUSARGS` (plusargs for every run), `SOC_CYC_MULT` (bound scale, default
 8); for `linux`: `LINUX_TIMEOUT_S`, `UART_RX_START`, `SD_ARGS`.
 

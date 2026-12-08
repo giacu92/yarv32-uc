@@ -90,7 +90,8 @@ module execute_stage #(
     // TLBs and refetch; mmu.sv faults trap as page/access faults.
     parameter int unsigned SV32_EN        = 0,
     // PMP (rv32_pkg::PMP_N): pmp_deny_i is the CPU top's pmp_check on
-    // mem_addr_q; a pmp CSR write refetches. 0 = no PMP (tie pmp_deny_i 0).
+    // pmp_addr_o (the live EA), latched with mem_addr_q; a pmp CSR write
+    // refetches. 0 = no PMP (tie pmp_deny_i 0).
     parameter int unsigned PMP_N          = rv32_pkg::PMP_N
 ) (
     input wire clk_i,
@@ -211,9 +212,10 @@ module execute_stage #(
     input  wire mmu_fault_pf_i,
     output wire mem_amo_o,     // the D request is an AMO (store-type permission)
     output wire mem_atomic_o,  // LR/SC/AMO (access fault on a peri PA)
-    // PMP (PMP_N > 0). The check is on the CAPTURED address only: mem_addr_q
-    // and the op's direction, all flops. pmp_deny_i is ignored while D
-    // translation is on (the MMU checks the physical address then).
+    // PMP (PMP_N > 0). pmp_addr_o is the live EA; pmp_deny_i is only ever
+    // latched (pmp_deny_q, with mem_addr_q), never used in the cycle it
+    // arrives. Ignored while D translation is on (the MMU checks the
+    // physical address then).
     output wire [XLEN-1:0] pmp_addr_o,
     output wire            pmp_r_o,     // the op reads (load, LR, AMO)
     output wire            pmp_w_o,     // the op writes (store, SC, AMO)
@@ -543,10 +545,20 @@ module execute_stage #(
         (ex_state_q == EX_MEM_TRAP) : ((ex_state_q == EX_MEM_LAUNCH) & mem_misaligned_q));
 
     // -----------------------------------------------------------------
-    // PMP (PMP_N > 0). The verdict is a function of mem_addr_q, the op's
-    // direction (de_i) and CSR flops -- never of the live EA -- so it may
-    // reach control (stall_o, the retire, the bus enables) like any other
-    // flop-derived term. Two places act on it:
+    // PMP (PMP_N > 0). The check runs on the live EA (lsu_ea, pmp_addr_o)
+    // in the capture cycle and its verdict is LATCHED into pmp_deny_q with
+    // the same enable as mem_addr_q, so pmp_deny_q is always the check of
+    // mem_addr_q. Only the flop reaches control (stall_o, the retire, the
+    // bus enables): the EA -> PMP compare cone ends at one flop, and the
+    // control network sees a flop, as for every other mem-op decision.
+    // (PnR mcu-r10-pmp, which checked mem_addr_q combinationally, failed at
+    // -1.025 ns on mem_addr_q -> TOR compare -> bus request / retire.)
+    // The other inputs -- the op's direction (de_i), the data privilege
+    // (priv / mstatus) and the pmp CSRs -- cannot change between capture
+    // and use: execute is single-issue, a mem op is not preempted, and a
+    // pmp CSR write refetches everything after it. The VERILATOR block at
+    // the CPU top asserts pmp_deny_q equals the combinational check of
+    // mem_addr_q in every cycle that consumes it. Two places act on it:
     //   - a live D-mem load (LSU_LIVE_LOAD) has already been launched when
     //     mem_addr_q is valid: reads have no side effects, so it completes,
     //     and on its response a denied load does not write back, does not
@@ -561,8 +573,9 @@ module execute_stage #(
     // Off under D translation: the MMU checks the physical address and its
     // fault arrives on mmu_fault_i.
     // -----------------------------------------------------------------
-    wire pmp_deny = (PMP_N != 0) & pmp_deny_i & ~d_xlate_i;
-    assign pmp_addr_o = mem_addr_q;
+    logic pmp_deny_q;
+    wire pmp_deny = (PMP_N != 0) & pmp_deny_q & ~d_xlate_i;
+    assign pmp_addr_o = lsu_ea;
     assign pmp_r_o    = de_i.mem_read;
     assign pmp_w_o    = de_i.mem_write;
 
@@ -1104,8 +1117,10 @@ module execute_stage #(
             mem_wdata_q   <= '0;
             mem_wstrb_q   <= '0;
             mem_is_peri_q <= 1'b0;
+            pmp_deny_q    <= 1'b0;
         end else if (mem_req_pending) begin
             mem_addr_q    <= lsu_ea;
+            pmp_deny_q    <= (PMP_N != 0) & pmp_deny_i;  // check of lsu_ea
             mem_wdata_q   <= store_wdata;
             mem_wstrb_q   <= store_wstrb;
             mem_is_peri_q <= is_peri_live;

@@ -43,8 +43,12 @@ spec allows the EEI to trap them; keep as is.
 - [x] `pmp_check.sv`: OFF / TOR / NAPOT, lowest match wins, L enforces on M.
   CSRs 0x3A0-0x3EF decode; unimplemented ones read 0 and ignore writes. L
   locks cfg + pmpaddr, and pmpaddr[i-1] under a locked TOR entry.
-- [x] I side on `req_pc_q` at the response; D side on `mem_addr_q`, MPRV/MPP
-  privilege. Denied live loads complete then trap with no writeback; captured
+- [x] I side on `req_pc_q` at the response; D side on the live EA in the
+  capture cycle, verdict latched as `pmp_deny_q` beside `mem_addr_q` (MPRV/MPP
+  privilege), so only a flop reaches bus-request / retire control. The first
+  version checked `mem_addr_q` combinationally and failed MCU PnR
+  (mcu-r10-pmp, -1.025 ns, `mem_addr_q` -> TOR compare -> bus/retire); zero
+  cycles added by the fix. Denied live loads complete then trap with no writeback; captured
   launches (stores, AMO, SC, peri) trap before the bus is driven. A pmp CSR
   write refetches. `mret` to a non-M mode clears MPRV whenever PMP exists.
 - [x] Sv32: PA checked in the MMU path (I, D), page-table walker reads
@@ -54,7 +58,7 @@ spec allows the EEI to trap them; keep as is.
   oracle (28 checks) in `make regress`, Spike cosim `sim/cosim/pmp`, 11
   mutants all killed.
 - [x] yosys estimate, MCU: +155 FF, BSRAM and DSP unchanged.
-- [ ] MCU PnR at 50 MHz (new D-side path: `mem_addr_q` -> PMP -> stall).
+- [ ] MCU PnR at 50 MHz with the latched D-side verdict (new path: EA -> PMP -> `pmp_deny_q`, ends at a flop).
 - [ ] No dedicated oracle for a PMP-denied page-table walk (covered only by
   review; the `sv32` cosim runs with PMP open).
 

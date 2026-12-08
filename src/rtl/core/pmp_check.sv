@@ -8,10 +8,13 @@ import rv32_pkg::*;
  * PMP check (privileged spec 3.7): one physical address against the PMP_N
  * entries held in csr_regfile. Purely combinational; the CPU top
  * instantiates one per access port (fetch, execute, and with SV32_EN the
- * MMU's I / D / walker), each fed from flops only:
+ * MMU's I / D / walker):
  *
  *   fetch    req_pc_q (the oldest in-flight read; checked on its response)
- *   execute  mem_addr_q (the captured address; never the live EA)
+ *   execute  the live EA in the capture cycle; execute LATCHES the verdict
+ *            (pmp_deny_q, beside mem_addr_q) and only the flop reaches
+ *            control. Checking mem_addr_q here instead put this compare
+ *            on the bus-request / retire path (PnR mcu-r10-pmp, -1 ns).
  *   MMU      the translated PA of the I stage / the D lookup, and the
  *            walker's PTE address (w_addr_q), the last one as an S read.
  *

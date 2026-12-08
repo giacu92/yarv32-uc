@@ -710,9 +710,12 @@ module rv32imac_zicsr_zifencei #(
     end
 
     // -------------------------------------------------------------
-    // PMP checkers (PMP_N > 0), one per access port, each on flops:
-    //   fetch    req_pc_q, at the current privilege, as a fetch;
-    //   execute  mem_addr_q, at the effective data privilege (MPRV: MPP);
+    // PMP checkers (PMP_N > 0), one per access port:
+    //   fetch    req_pc_q (a flop), at the current privilege, as a fetch;
+    //            the verdict lands in the buffer entry / push count flops;
+    //   execute  the live EA in the capture cycle, at the effective data
+    //            privilege (MPRV: MPP); execute only latches the verdict
+    //            (pmp_deny_q, alongside mem_addr_q) and acts on the flop;
     //   MMU      (SV32_EN) the I / D physical addresses and the walker's
     //            PTE address, the walker as an S read.
     // Without PMP the denies are constant 0 and nothing is instantiated.
@@ -752,6 +755,40 @@ module rv32imac_zicsr_zifencei #(
             .x_i   (1'b0),
             .deny_o(ex_pmp_deny)
         );
+`ifdef VERILATOR
+        // Equivalence: the latched verdict is the check of mem_addr_q, the
+        // form the first implementation evaluated combinationally, in every
+        // cycle execute consumes it (a captured launch, or a load response).
+        wire chk_deny;
+        pmp_check #(
+            .PMP_N(PMP_N),
+            .PMP_G(PMP_G)
+        ) u_pmp_d_chk (
+            .cfg_i (pmpcfg),
+            .addr_i(pmpaddr),
+            .pa_i  (u_execute.mem_addr_q),
+            .priv_i(dpriv),
+            .r_i   (ex_pmp_r),
+            .w_i   (ex_pmp_w),
+            .x_i   (1'b0),
+            .deny_o(chk_deny)
+        );
+        always_ff @(posedge clk_i) begin
+            if (rstn_i && de_bus.valid && !mmu_d_xlate &&
+                (u_execute.mem_launch_state || u_execute.mem_done)) begin
+                assert (u_execute.pmp_deny_q == chk_deny)
+                else
+                    $fatal(
+                        1,
+                        "pmp_deny_q %0d != check(mem_addr_q %08x) %0d (pc=%08x)",
+                        u_execute.pmp_deny_q,
+                        u_execute.mem_addr_q,
+                        chk_deny,
+                        de_bus.pc
+                    );
+            end
+        end
+`endif
         if (SV32_EN != 0) begin : g_mmu_pmp
             pmp_check #(
                 .PMP_N(PMP_N),
